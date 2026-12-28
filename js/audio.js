@@ -1,0 +1,328 @@
+
+// Web Audio API sound engine for Midnight Mice
+// SFX are intentionally punchy & loud over the moody midnight coastal soundtrack.
+
+export class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+    this.initialized = false;
+    this.masterGain = null;
+    this.sfxGain = null;
+    this.musicGain = null;
+
+    this.engineOsc1 = null;
+    this.engineOsc2 = null;
+    this.engineFilter = null;
+    this.engineGain = null;
+
+    this.rainNode = null;
+    this.rainGain = null;
+
+    this.musicTimer = null;
+    this.musicStep = 0;
+  }
+
+  init() {
+    if (this.initialized) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+
+    this.ctx = new AudioCtx();
+    this.masterGain = this.ctx.createGain();
+    this.masterGain.gain.value = this.muted ? 0 : 0.92;
+    this.masterGain.connect(this.ctx.destination);
+
+    // SFX loud & clear (1.0), music balanced underneath (0.24)
+    this.sfxGain = this.ctx.createGain();
+    this.sfxGain.gain.value = 1.0;
+    this.sfxGain.connect(this.masterGain);
+
+    this.musicGain = this.ctx.createGain();
+    this.musicGain.gain.value = 0.24;
+    this.musicGain.connect(this.masterGain);
+
+    this._setupEngine();
+    this._setupRainAmbience();
+    this._startMusicLoop();
+
+    this.initialized = true;
+  }
+
+  setMuted(muted) {
+    this.muted = !!muted;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.92, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  toggleMute() {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  _setupEngine() {
+    const ctx = this.ctx;
+    this.engineOsc1 = ctx.createOscillator();
+    this.engineOsc2 = ctx.createOscillator();
+    this.engineOsc1.type = 'sawtooth';
+    this.engineOsc2.type = 'triangle';
+    this.engineOsc1.frequency.value = 62;
+    this.engineOsc2.frequency.value = 124;
+
+    this.engineFilter = ctx.createBiquadFilter();
+    this.engineFilter.type = 'lowpass';
+    this.engineFilter.frequency.value = 320;
+    this.engineFilter.Q.value = 2.4;
+
+    this.engineGain = ctx.createGain();
+    this.engineGain.gain.value = 0.0;
+
+    this.engineOsc1.connect(this.engineFilter);
+    this.engineOsc2.connect(this.engineFilter);
+    this.engineFilter.connect(this.engineGain);
+    this.engineGain.connect(this.sfxGain);
+
+    this.engineOsc1.start();
+    this.engineOsc2.start();
+  }
+
+  _setupRainAmbience() {
+    const ctx = this.ctx;
+    const bufferSize = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.4;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1350;
+    filter.Q.value = 0.7;
+
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0.055;
+
+    noise.connect(filter);
+    filter.connect(this.rainGain);
+    this.rainGain.connect(this.sfxGain);
+    noise.start();
+    this.rainNode = noise;
+  }
+
+  updateEngine(speedRatio, isBoosting, isRacing) {
+    if (!this.initialized || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0, Math.min(1.35, speedRatio));
+    const baseFreq = 58 + clamped * 112 + (isBoosting ? 36 : 0);
+    this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.05);
+    this.engineOsc2.frequency.setTargetAtTime(baseFreq * 1.99, now, 0.05);
+    this.engineFilter.frequency.setTargetAtTime(280 + clamped * 920 + (isBoosting ? 650 : 0), now, 0.06);
+    const targetGain = isRacing ? (0.14 + clamped * 0.14 + (isBoosting ? 0.09 : 0)) : 0.03;
+    this.engineGain.gain.setTargetAtTime(targetGain, now, 0.08);
+    if (this.rainGain) {
+      this.rainGain.gain.setTargetAtTime(isRacing ? 0.075 + clamped * 0.06 : 0.04, now, 0.15);
+    }
+  }
+
+  playCountdown(isGo = false) {
+    if (!this.initialized || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = isGo ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isGo ? 880 : 440, now);
+    if (isGo) {
+      osc.frequency.exponentialRampToValueAtTime(1174.66, now + 0.14);
+    }
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(isGo ? 0.48 : 0.36, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isGo ? 0.42 : 0.22));
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + (isGo ? 0.45 : 0.25));
+  }
+
+  playBoostStart() {
+    if (!this.initialized || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Punchy turbine whoosh + rising harmonic chord
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(180, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.28);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.exponentialRampToValueAtTime(1800, now + 0.28);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.45, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.45);
+  }
+
+  playBump(intensity = 0.7) {
+    if (!this.initialized || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.min(0.65, Math.max(0.2, intensity * 0.55));
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(135, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.16);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  playOvertake() {
+    if (!this.initialized || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    [587.33, 880].forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.07;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.28, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  playLapChime() {
+    if (!this.initialized || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + i * 0.075;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.34, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.30);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.32);
+    });
+  }
+
+  playFinishFanfare(won = true) {
+    if (!this.initialized || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes = won
+      ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+      : [440, 523.25, 659.25, 587.33];
+    notes.forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + i * 0.10;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.38, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.48);
+    });
+  }
+
+  _startMusicLoop() {
+    // Moody midnight coastal drive progression in D minor (Dm - Bb - C - Am)
+    const bassLine = [
+      73.42, 73.42, 73.42, 87.31,
+      58.27, 58.27, 58.27, 65.41,
+      65.41, 65.41, 65.41, 73.42,
+      55.00, 55.00, 65.41, 82.41,
+    ];
+    const arpNotes = [
+      293.66, 349.23, 440.00, 523.25,
+      233.08, 293.66, 349.23, 466.16,
+      261.63, 329.63, 392.00, 523.25,
+      220.00, 261.63, 329.63, 440.00,
+    ];
+
+    const stepMs = 195; // ~154 BPM eighth-notes feel
+    this.musicTimer = window.setInterval(() => {
+      if (!this.ctx || this.ctx.state !== 'running' || this.muted) return;
+      const now = this.ctx.currentTime;
+      const s = this.musicStep % 16;
+
+      // Warm midnight bass pulse
+      if (s % 2 === 0) {
+        const bOsc = this.ctx.createOscillator();
+        const bGain = this.ctx.createGain();
+        const bFilt = this.ctx.createBiquadFilter();
+        bOsc.type = 'sawtooth';
+        bOsc.frequency.setValueAtTime(bassLine[s], now);
+        bFilt.type = 'lowpass';
+        bFilt.frequency.setValueAtTime(260, now);
+        bGain.gain.setValueAtTime(0.001, now);
+        bGain.gain.linearRampToValueAtTime(0.32, now + 0.015);
+        bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+        bOsc.connect(bFilt);
+        bFilt.connect(bGain);
+        bGain.connect(this.musicGain);
+        bOsc.start(now);
+        bOsc.stop(now + 0.36);
+      }
+
+      // Coastal night plucked synth arpeggio
+      const aOsc = this.ctx.createOscillator();
+      const aGain = this.ctx.createGain();
+      aOsc.type = 'triangle';
+      const note = arpNotes[s] * (this.musicStep % 32 >= 16 && s % 4 === 3 ? 1.5 : 1.0);
+      aOsc.frequency.setValueAtTime(note, now);
+      aGain.gain.setValueAtTime(0.001, now);
+      aGain.gain.linearRampToValueAtTime(0.16, now + 0.012);
+      aGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      aOsc.connect(aGain);
+      aGain.connect(this.musicGain);
+      aOsc.start(now);
+      aOsc.stop(now + 0.26);
+
+      // Soft kick on beats 0, 4, 8, 12
+      if (s % 4 === 0) {
+        const kOsc = this.ctx.createOscillator();
+        const kGain = this.ctx.createGain();
+        kOsc.type = 'sine';
+        kOsc.frequency.setValueAtTime(115, now);
+        kOsc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+        kGain.gain.setValueAtTime(0.34, now);
+        kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+        kOsc.connect(kGain);
+        kGain.connect(this.musicGain);
+        kOsc.start(now);
+        kOsc.stop(now + 0.14);
+      }
+
+      this.musicStep++;
+    }, stepMs);
+  }
+}

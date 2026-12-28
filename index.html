@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#070c18" />
+  <title>Midnight Mice — Coastal Circuit</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230b2154'/><circle cx='20' cy='22' r='11' fill='%236b4426'/><circle cx='44' cy='22' r='11' fill='%236b4426'/><circle cx='32' cy='36' r='15' fill='%236b4426'/><circle cx='26' cy='32' r='5' fill='%23f0b857'/><circle cx='38' cy='32' r='5' fill='%23f0b857'/></svg>" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js",
+        "three/addons/": "./vendor/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game-wrap">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Portrait Rotate Prompt (narrow phones only) -->
+    <div id="rotate-overlay" class="overlay hidden" role="dialog" aria-label="Rotate device">
+      <div class="rotate-card">
+        <div class="rotate-icon" aria-hidden="true">📱↻</div>
+        <h2>Rotate to Landscape</h2>
+        <p>Midnight Mice is built for wide coastal racing. Turn your phone sideways to race!</p>
+        <button id="btn-dismiss-rotate" class="btn-secondary">Play Anyway</button>
+      </div>
+    </div>
+
+    <!-- Title Screen -->
+    <div id="title-screen" class="screen">
+      <div class="title-top-bar">
+        <div class="circuit-pill">COASTAL CIRCUIT • 3 LAPS • 6 RACERS</div>
+        <div class="title-toggles">
+          <button id="btn-title-tilt" class="pill-btn" type="button" aria-pressed="false">Tilt: OFF</button>
+          <button id="btn-title-mute" class="pill-btn" type="button" aria-pressed="false">🔊 Sound</button>
+        </div>
+      </div>
+
+      <div class="title-hero">
+        <div class="title-kicker">RAINY NIGHT GRAND PRIX</div>
+        <h1 class="game-title">MIDNIGHT MICE</h1>
+        <p class="game-subtitle">Vintage roadsters. Wet coastal asphalt. Six mice on the midnight run.</p>
+        <div class="title-actions">
+          <button id="btn-start" class="btn-primary" type="button">START RACE</button>
+        </div>
+        <div id="title-best-wrap" class="title-best hidden">
+          Best Race: <span id="title-best-time">--:--.--</span>
+        </div>
+      </div>
+
+      <div class="title-controls-hint">
+        <span>Left thumb: Steer</span>
+        <span class="dot">•</span>
+        <span>Right thumb: Boost &amp; Drift</span>
+        <span class="dot">•</span>
+        <span>Auto-Accelerate ON</span>
+      </div>
+    </div>
+
+    <!-- Countdown Overlay -->
+    <div id="countdown-overlay" class="countdown hidden" aria-live="polite">
+      <div id="countdown-text" class="countdown-num">3</div>
+    </div>
+
+    <!-- Racing HUD -->
+    <div id="hud" class="hud hidden">
+      <div class="hud-top">
+        <div class="hud-left-cluster">
+          <div class="hud-badge pos-badge">
+            <span class="hud-label">POS</span>
+            <span class="hud-val"><span id="hud-pos">6</span><span class="hud-sub" id="hud-pos-suf">th</span><span class="hud-total"> / 6</span></span>
+          </div>
+          <div class="hud-badge lap-badge">
+            <span class="hud-label">LAP</span>
+            <span class="hud-val"><span id="hud-lap">1</span><span class="hud-total"> / 3</span></span>
+          </div>
+        </div>
+
+        <div class="hud-center-cluster">
+          <div class="hud-timer" id="hud-timer">0:00.00</div>
+          <div id="hud-callout" class="hud-callout hidden">OVERTAKE! +BOOST</div>
+        </div>
+
+        <div class="hud-right-cluster">
+          <div class="hud-badge speed-badge">
+            <span class="hud-val" id="hud-speed">0</span>
+            <span class="hud-label">MPH</span>
+          </div>
+          <button id="btn-hud-mute" class="icon-btn" type="button" aria-label="Toggle sound">🔊</button>
+          <button id="btn-hud-pause" class="icon-btn" type="button" aria-label="Pause">❚❚</button>
+        </div>
+      </div>
+
+      <!-- Bottom Touch Controls -->
+      <div class="hud-controls">
+        <div id="steer-pad" class="steer-pad" aria-label="Steering controls">
+          <div id="steer-left-zone" class="steer-btn steer-left">◀</div>
+          <div id="steer-right-zone" class="steer-btn steer-right">▶</div>
+          <div id="steer-indicator" class="steer-indicator"></div>
+        </div>
+
+        <div class="boost-meter-wrap">
+          <div class="boost-meter-label">BOOST</div>
+          <div class="boost-bar-track">
+            <div id="boost-bar-fill" class="boost-bar-fill"></div>
+          </div>
+        </div>
+
+        <div class="action-pad">
+          <button id="btn-drift" class="action-btn drift-btn" type="button">DRIFT</button>
+          <button id="btn-boost" class="action-btn boost-btn" type="button">BOOST</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pause Overlay -->
+    <div id="pause-overlay" class="overlay hidden">
+      <div class="modal-card">
+        <h2>RACE PAUSED</h2>
+        <div class="modal-toggles">
+          <button id="btn-pause-tilt" class="pill-btn" type="button">Tilt: OFF</button>
+          <button id="btn-pause-mute" class="pill-btn" type="button">🔊 Sound</button>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-resume" class="btn-primary" type="button">RESUME</button>
+          <button id="btn-restart-pause" class="btn-secondary" type="button">RESTART</button>
+          <button id="btn-quit" class="btn-ghost" type="button">TITLE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Finish Screen -->
+    <div id="finish-overlay" class="overlay hidden">
+      <div class="modal-card finish-card">
+        <div id="finish-trophy" class="finish-trophy">🏆</div>
+        <div id="finish-place" class="finish-place">1st PLACE!</div>
+        <div id="finish-sub" class="finish-sub">Midnight Coastal Champion</div>
+
+        <div class="finish-stats">
+          <div class="stat-box">
+            <div class="stat-label">RACE TIME</div>
+            <div id="stat-total-time" class="stat-value">1:18.42</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">BEST LAP</div>
+            <div id="stat-best-lap" class="stat-value">0:25.10</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">BEST RECORD</div>
+            <div id="stat-record" class="stat-value">1:18.42</div>
+          </div>
+        </div>
+
+        <div id="finish-standings" class="finish-standings"></div>
+
+        <div class="modal-actions">
+          <button id="btn-race-again" class="btn-primary" type="button">RACE AGAIN</button>
+          <button id="btn-finish-title" class="btn-secondary" type="button">TITLE</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
