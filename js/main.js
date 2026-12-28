@@ -1,8 +1,8 @@
 
 import * as THREE from 'three';
-import { CoastalTrack, HALF_ROAD } from './track.js';
-import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js';
-import { SoundEngine } from './audio.js';
+import { CoastalTrack, HALF_ROAD } from './track.js?v=4';
+import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=4';
+import { SoundEngine } from './audio.js?v=4';
 
 const TOTAL_LAPS = 3;
 const LANE_LIMIT = HALF_ROAD - 1.35;
@@ -35,10 +35,12 @@ const btnDrift = document.getElementById('btn-drift');
 
 const btnStart = document.getElementById('btn-start');
 const btnTitleTilt = document.getElementById('btn-title-tilt');
+const btnTitleInvert = document.getElementById('btn-title-invert');
 const btnTitleMute = document.getElementById('btn-title-mute');
 const btnHudMute = document.getElementById('btn-hud-mute');
 const btnHudPause = document.getElementById('btn-hud-pause');
 const btnPauseTilt = document.getElementById('btn-pause-tilt');
+const btnPauseInvert = document.getElementById('btn-pause-invert');
 const btnPauseMute = document.getElementById('btn-pause-mute');
 const btnResume = document.getElementById('btn-resume');
 const btnRestartPause = document.getElementById('btn-restart-pause');
@@ -153,6 +155,7 @@ let tiltEnabled = (() => {
   } catch {}
   return !!isTouchDevice;
 })();
+let tiltInvert = (() => { try { return localStorage.getItem(TILT_INVERT_KEY) === '1'; } catch { return false; } })();
 let tiltRaw = null;        // signed tilt angle in degrees (+ = steer right)
 let tiltBase = null;       // neutral calibration point
 let tiltSteer = 0;
@@ -1030,6 +1033,19 @@ function recenterTilt() {
   tiltTarget = 0;
 }
 
+function syncInvertButtons() {
+  if (btnTitleInvert) btnTitleInvert.textContent = tiltInvert ? 'Tilt: Flipped' : 'Flip Tilt';
+  if (btnPauseInvert) btnPauseInvert.textContent = tiltInvert ? 'Flip Tilt: Flipped' : 'Flip Tilt: Normal';
+}
+function toggleTiltInvert() {
+  sound.unlockAndStartMusic();
+  tiltInvert = !tiltInvert;
+  try { localStorage.setItem(TILT_INVERT_KEY, tiltInvert ? '1' : '0'); } catch {}
+  tiltSteer = -tiltSteer;
+  tiltTarget = -tiltTarget;
+  syncInvertButtons();
+}
+
 function toggleTilt() {
   sound.unlockAndStartMusic();
   if (!tiltEnabled) {
@@ -1080,7 +1096,7 @@ function onDeviceOrientation(e) {
   if (mag <= TILT_DEADZONE_DEG) { tiltTarget = 0; return; }
   let t = Math.min(1, (mag - TILT_DEADZONE_DEG) / (TILT_FULL_LOCK_DEG - TILT_DEADZONE_DEG));
   t = Math.pow(t, TILT_CURVE_EXP);
-  tiltTarget = Math.sign(d) * t;
+  tiltTarget = (tiltInvert ? -1 : 1) * Math.sign(d) * t;
 }
 
 function smoothTilt(dt) {
@@ -1199,6 +1215,9 @@ btnHudMute.addEventListener('click', handleMute);
 
 btnTitleTilt.addEventListener('click', toggleTilt);
 btnPauseTilt.addEventListener('click', toggleTilt);
+if (btnTitleInvert) btnTitleInvert.addEventListener('click', toggleTiltInvert);
+if (btnPauseInvert) btnPauseInvert.addEventListener('click', toggleTiltInvert);
+syncInvertButtons();
 
 btnDismissRotate.addEventListener('click', () => {
   rotateDismissed = true;
