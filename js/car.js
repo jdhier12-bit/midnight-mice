@@ -111,6 +111,7 @@ export class MouseRacer {
 
     // Track-space kinematics
     this.worldDriven = false;
+    this.wreck = null; // boost takedown flight state (rivals)
     this.x = 0; this.y = 0; this.z = 0; this.yaw = 0;
     this.vx = 0; this.vz = 0;
     this.slipAngle = 0;
@@ -343,6 +344,11 @@ export class MouseRacer {
       // Player: real world-space position + real heading (never snapped to the track spline)
       this.root.position.set(this.x, this.y, this.z);
       this.root.rotation.set(0, this.yaw, 0);
+    } else if (this.wreck) {
+      // Boost takedown: rival is flying / tumbling off the road (or dropping back in on respawn)
+      const w = this.wreck;
+      this.root.position.set(w.x, w.y, w.z);
+      this.root.rotation.set(w.pitch, w.yaw, w.roll, 'YXZ');
     } else {
       const f = track.sampleAtS(this.s);
       const worldPos = f.pos.clone().addScaledVector(f.right, this.lane);

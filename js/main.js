@@ -119,6 +119,7 @@ function createNightEnvTexture(renderer) {
 
 // ===== GAME STATE =====
 const sound = new SoundEngine();
+sound.preload();
 let gameState = 'TITLE'; // TITLE | COUNTDOWN | RACING | PAUSED | FINISHED
 let racers = [];
 let player = null;
@@ -157,8 +158,11 @@ let tiltBase = null;       // neutral calibration point
 let tiltSteer = 0;
 let tiltAngleSeen = null;
 let tiltRecenterPending = false;
-const TILT_DEADZONE_DEG = 2.5;
-const TILT_FULL_LOCK_DEG = 27;
+const TILT_DEADZONE_DEG = 3.5;
+const TILT_FULL_LOCK_DEG = 40;
+const TILT_CURVE_EXP = 1.35;
+const TILT_SMOOTH_RATE = 11; // low-pass toward target (~11/s)
+let tiltTarget = 0;
 let sparks = null;
 
 // Telemetry for FPS / testing
@@ -283,6 +287,8 @@ function resetGrid() {
     r.bumpCooldown = 0;
     r.overtakeCooldown = 0;
     r.aiLaneTarget = r.spec.preferredLane;
+    r.wreck = null;
+    r.root.rotation.set(0, 0, 0);
     if (r.isPlayer) placePlayerOnTrack();
     r.updateVisuals(0.016, 0, track);
   });
@@ -419,7 +425,8 @@ function getStandings() {
 
 // ===== World-space helpers for the player car =====
 let playerInputSteer = 0;
-let testAnalogSteer = null; // test-only analog input (never set by the game)
+let testAnalogSteer = null;
+let testBoostHold = false; // test-only // test-only analog input (never set by the game)
 
 function placePlayerOnTrack() {
   player.worldDriven = true;
@@ -478,12 +485,94 @@ function updateSparks(dt) {
   sparks.geometry.attributes.position.needsUpdate = true;
 }
 
+
+// ===== Boost Takedowns =====
+let takedownCount = 0;
+let takedownToastUntil = -10;
+function launchRival(r, ow) {
+  const f = track.sampleAtS(r.s);
+  // Throw outward toward the nearest road edge (or the side the hit came from)
+  let side = Math.sign(r.lane);
+  if (side === 0) side = Math.sign((ow.x - player.x) * f.right.x + (ow.z - player.z) * f.right.z) || 1;
+  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  r.wreck = {
+    t: 0,
+    x: ow.x, y: f.pos.y, z: ow.z,
+    vx: f.right.x * side * 11 + fx * player.speed * 0.92,
+    vz: f.right.z * side * 11 + fz * player.speed * 0.92,
+    vy: 12.5,
+    yaw: Math.atan2(-f.tangent.x, -f.tangent.z),
+    pitch: 0, roll: 0,
+    spinYaw: side * 5.5, spinPitch: 3.2, spinRoll: -side * 6.0,
+    respawn: null,
+  };
+  r.isBoosting = false;
+  takedownCount++;
+  takedownToastUntil = raceTime + 1.3;
+  // Player keeps momentum: no bounce-back, only a tiny scrub
+  player.vx *= 0.98; player.vz *= 0.98;
+  player.speed = Math.hypot(player.vx, player.vz);
+  const before = player.boost;
+  player.boost = Math.min(1, player.boost + 0.38);
+  screenShake = 0.32;
+  spawnSparks(ow.x, f.pos.y + 0.6, ow.z);
+  spawnSparks(ow.x, f.pos.y + 1.0, ow.z);
+  sound.playTakedown();
+  showCallout('TAKEDOWN! +BOOST');
+  calloutTimer = 1.2;
+  lastTakedown = { rival: r.spec.name, boostBefore: +before.toFixed(3), boostAfter: +player.boost.toFixed(3) };
+}
+let lastTakedown = null;
+
+function updateWreck(r, dt) {
+  const w = r.wreck;
+  w.t += dt;
+  if (w.t < 1.9) {
+    // ballistic flight + tumble
+    w.vy -= 16 * dt;
+    w.x += w.vx * dt; w.y += w.vy * dt; w.z += w.vz * dt;
+    w.vx *= Math.exp(-0.25 * dt); w.vz *= Math.exp(-0.25 * dt);
+    w.yaw += w.spinYaw * dt;
+    w.pitch += w.spinPitch * dt;
+    w.roll += w.spinRoll * dt;
+    if (w.y < -3.5) { w.y = -3.5; w.vy = 0; }
+    if (Math.random() < 0.35) spawnSparks(w.x, w.y + 0.4, w.z);
+  } else {
+    // Respawn behind the action: drop smoothly back onto the road behind the player
+    if (!w.respawn) {
+      let backS = player.s - 26;
+      const f = track.sampleAtS(backS);
+      const lane = r.spec.preferredLane * 0.6;
+      w.respawn = { x: f.pos.x + f.right.x * lane, y: f.pos.y, z: f.pos.z + f.right.z * lane, s: ((backS % track.length) + track.length) % track.length, lane,
+        yaw: Math.atan2(-f.tangent.x, -f.tangent.z) };
+      w.dropFrom = w.y;
+    }
+    const k = Math.min(1, (w.t - 1.9) / 0.6);
+    const e = 1 - Math.pow(1 - k, 3);
+    w.x = w.respawn.x; w.z = w.respawn.z;
+    w.y = w.respawn.y + (1 - e) * 6.0;
+    // unwind tumble back to upright
+    w.pitch *= Math.exp(-8 * dt); w.roll *= Math.exp(-8 * dt);
+    w.yaw = w.respawn.yaw;
+    if (k >= 1) {
+      r.s = w.respawn.s;
+      r.lane = w.respawn.lane;
+      r.totalS = player.totalS - 26;
+      r.speed = Math.max(20, player.speed * 0.9);
+      r.finished = false;
+      r.wreck = null;
+      r.root.rotation.set(0, 0, 0);
+    }
+  }
+}
+
 // ===== PHYSICS & AI STEP =====
 function updatePhysics(dt) {
+  smoothTilt(dt);
   if (gameState === 'TITLE') {
     // Live attract mode: all 6 mice cruise smoothly together down the rainy highway
     for (const r of racers) {
-      const targetSpd = 30;
+      const targetSpd = 24.6;
       r.speed += (targetSpd - r.speed) * Math.min(1, dt * 3);
       r.s = (r.s + r.speed * dt) % track.length;
       r.totalS += r.speed * dt;
@@ -541,7 +630,7 @@ function updatePhysics(dt) {
   playerInputSteer = rawSteer;
 
   const wantDrift = keys.drift || touchDrift;
-  const wantBoost = keys.boost || touchBoost;
+  const wantBoost = keys.boost || touchBoost || testBoostHold;
 
   // ===== Real world-space car physics (NO rails, NO auto-steer, NO auto-centering) =====
   // Heading yaw is ONLY changed by the player's steering (or by sliding while drifting).
@@ -568,7 +657,7 @@ function updatePhysics(dt) {
   let vL = player.vx * rx + player.vz * rz;   // lateral (slip) speed, + = sliding right
 
   // Auto-accelerate along the car's own heading
-  const topSpeed = player.isBoosting ? 70.0 : (player.isDrifting ? 49.0 : 53.0);
+  const topSpeed = player.isBoosting ? 57.4 : (player.isDrifting ? 40.2 : 43.5); // v3: ~18% slower
   const accel = player.isBoosting ? 40.0 : 20.0;
   if (vF < topSpeed) vF = Math.min(topSpeed, vF + accel * dt);
   else vF = Math.max(topSpeed, vF - 20.0 * dt);
@@ -580,7 +669,7 @@ function updatePhysics(dt) {
   // Bicycle model: yaw rate = v / wheelbase * tan(steer angle). Zero steer => zero yaw change.
   const wheelbase = 2.6;
   // Full lock gives a max yaw rate of ~1.0 rad/s (drift ~1.25), so corners are steered, not spun.
-  const maxYaw = player.isDrifting ? 1.25 : 1.0;
+  const maxYaw = player.isDrifting ? 1.03 : 0.82; // v3: ~18% gentler turn rate
   const maxSteerAngle = Math.min(0.52, Math.atan((wheelbase * maxYaw) / Math.max(8, Math.abs(vF))));
   const steerAngle = player.steer * maxSteerAngle;
   let yawRate = -(Math.max(0, vF) / wheelbase) * Math.tan(steerAngle);
@@ -666,13 +755,14 @@ function updatePhysics(dt) {
   // Rival AI mice
   for (const r of racers) {
     if (r.isPlayer) continue;
+    if (r.wreck) { updateWreck(r, dt); continue; }
     if (r.bumpCooldown > 0) r.bumpCooldown -= dt;
 
     // Gentle rubber-banding keeps the pack thrilling & competitive without feeling fake
     const gap = player.totalS - r.totalS;
     const rubber = Math.max(-4.5, Math.min(6.5, gap * 0.085));
     const wave = Math.sin(raceTime * 0.65 + r.aiPhase) * 2.2;
-    const targetSpeed = (49.5 * r.spec.skill) + rubber + wave;
+    const targetSpeed = ((49.5 * r.spec.skill) + rubber + wave) * 0.82; // v3: same ~18% trim as player
 
     r.speed += (targetSpeed - r.speed) * Math.min(1, dt * 2.6);
     r.isBoosting = rubber > 3.5 && Math.sin(raceTime * 1.1 + r.aiPhase) > 0.35;
@@ -720,8 +810,16 @@ function updatePhysics(dt) {
       const dx = player.x - ow.x, dz = player.z - ow.z;
       const dist = Math.hypot(dx, dz);
       const minDist = 2.15;
+      if (other.wreck) continue;
       if (dist < minDist && dist > 0.0001) {
         const nx = dx / dist, nz = dz / dist;
+        // BOOST TAKEDOWN: boosting and hitting the rival from behind/directly launches them off the road
+        const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+        const aheadDot = ((-dx) * fx + (-dz) * fz) / dist; // 1 = rival straight ahead of player
+        if (player.isBoosting && aheadDot > 0.25) {
+          launchRival(other, ow);
+          continue;
+        }
         const push = (minDist - dist);
         player.x += nx * push * 0.7;
         player.z += nz * push * 0.7;
@@ -757,7 +855,7 @@ function updatePhysics(dt) {
     player.boost = Math.min(1, player.boost + 0.18);
     player.overtakeCooldown = 1.1;
     sound.playOvertake();
-    showCallout('OVERTAKE! +BOOST');
+    if (raceTime >= takedownToastUntil) showCallout('OVERTAKE! +BOOST');
   }
   lastPlayerRank = curRank;
 
@@ -800,16 +898,17 @@ function updateCamera(dt, time) {
     camYaw = angleLerp(camYaw, player.yaw, 1 - Math.exp(-dt * 4.2));
     const fwd = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
     const right = new THREE.Vector3(Math.cos(camYaw), 0, -Math.sin(camYaw));
-    const backDist = player.isBoosting ? 6.8 : 5.9;
+    // v3 framing: closer and slightly lower so the mouse and roadster read big, front and center
+    const backDist = player.isBoosting ? 4.9 : 4.15;
     desiredPos = carPos.clone()
       .addScaledVector(fwd, -backDist)
       .addScaledVector(right, -player.steer * 0.35)
-      .add(new THREE.Vector3(0, 2.5, 0));
+      .add(new THREE.Vector3(0, 1.95, 0));
     const lookYaw = angleLerp(camYaw, player.yaw, 0.6);
     const lookFwd = new THREE.Vector3(-Math.sin(lookYaw), 0, -Math.cos(lookYaw));
     desiredLook = carPos.clone()
-      .addScaledVector(lookFwd, 15.0)
-      .add(new THREE.Vector3(0, 1.1, 0));
+      .addScaledVector(lookFwd, 13.0)
+      .add(new THREE.Vector3(0, 1.55, 0));
   }
 
   if (!camInitialized) {
@@ -928,10 +1027,11 @@ function saveTiltPref() {
 function recenterTilt() {
   tiltBase = tiltRaw;
   tiltSteer = 0;
+  tiltTarget = 0;
 }
 
 function toggleTilt() {
-  sound.init();
+  sound.unlockAndStartMusic();
   if (!tiltEnabled) {
     requestTiltPermissionFromGesture();
     tiltEnabled = true;
@@ -939,6 +1039,7 @@ function toggleTilt() {
   } else {
     tiltEnabled = false;
     tiltSteer = 0;
+    tiltTarget = 0;
   }
   saveTiltPref();
   syncTiltButtons();
@@ -958,10 +1059,12 @@ function onDeviceOrientation(e) {
   // Landscape steering-wheel tilt uses beta. Derived from the W3C rotation order:
   //  angle 90  (portrait top -> screen left):  +beta = right side down = steer RIGHT
   //  angle 270 (portrait top -> screen right): -beta = right side down = steer RIGHT
-  if (ang === 90) v = e.beta || 0;
-  else if (ang === -90 || ang === 270) v = -(e.beta || 0);
-  else if (ang === 180) v = -(e.gamma || 0);
-  else v = e.gamma || 0;
+  // v3: Joseph's iPhone playtest said "tilt right goes left", so the whole output is negated
+  // (the opposite sign between angle 90 and angle 270 is preserved).
+  if (ang === 90) v = -(e.beta || 0);
+  else if (ang === -90 || ang === 270) v = (e.beta || 0);
+  else if (ang === 180) v = (e.gamma || 0);
+  else v = -(e.gamma || 0);
   if (tiltAngleSeen !== null && ang !== tiltAngleSeen) tiltRecenterPending = true;
   tiltAngleSeen = ang;
   tiltRaw = v;
@@ -974,10 +1077,15 @@ function onDeviceOrientation(e) {
   if (d > 180) d -= 360;
   if (d < -180) d += 360;
   const mag = Math.abs(d);
-  if (mag <= TILT_DEADZONE_DEG) { tiltSteer = 0; return; }
+  if (mag <= TILT_DEADZONE_DEG) { tiltTarget = 0; return; }
   let t = Math.min(1, (mag - TILT_DEADZONE_DEG) / (TILT_FULL_LOCK_DEG - TILT_DEADZONE_DEG));
-  t = Math.pow(t, 1.2);
-  tiltSteer = Math.sign(d) * t;
+  t = Math.pow(t, TILT_CURVE_EXP);
+  tiltTarget = Math.sign(d) * t;
+}
+
+function smoothTilt(dt) {
+  tiltSteer += (tiltTarget - tiltSteer) * (1 - Math.exp(-TILT_SMOOTH_RATE * dt));
+  if (Math.abs(tiltSteer) < 0.002 && tiltTarget === 0) tiltSteer = 0;
 }
 
 function syncSteerPadMode() {
@@ -997,7 +1105,7 @@ function updateSteerFromPointer(clientX) {
 
 steerPad.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  sound.init();
+  sound.unlockAndStartMusic();
   if (tiltEnabled) { recenterTilt(); return; }
   steerPointerId = e.pointerId;
   steerPad.setPointerCapture(e.pointerId);
@@ -1025,7 +1133,7 @@ function bindHoldButton(el, onChange) {
   let pid = null;
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    sound.init();
+    sound.unlockAndStartMusic();
     pid = e.pointerId;
     el.setPointerCapture(e.pointerId);
     el.classList.add('pressed');
@@ -1063,19 +1171,28 @@ window.addEventListener('keyup', (e) => {
 
 // UI Buttons
 function startRaceFromGesture() {
+  // iOS Safari: unlock audio synchronously BEFORE any permission request.
+  sound.unlockAndStartMusic();
   if (tiltEnabled) requestTiltPermissionFromGesture();
-  sound.init();
   startRace();
 }
+
+// First user gesture unlocks audio on iOS (touch and click), synchronously.
+function unlockAudioFromGesture() { sound.unlockAndStartMusic(); }
+window.addEventListener('touchstart', unlockAudioFromGesture, { passive: true });
+window.addEventListener('touchend', unlockAudioFromGesture, { passive: true });
+window.addEventListener('pointerdown', unlockAudioFromGesture, { passive: true });
+window.addEventListener('click', unlockAudioFromGesture);
+
 btnStart.addEventListener('click', startRaceFromGesture);
 btnRaceAgain.addEventListener('click', startRaceFromGesture);
 btnRestartPause.addEventListener('click', startRaceFromGesture);
-btnResume.addEventListener('click', resumeRace);
+btnResume.addEventListener('click', () => { sound.unlockAndStartMusic(); resumeRace(); });
 btnQuit.addEventListener('click', returnToTitle);
 btnFinishTitle.addEventListener('click', returnToTitle);
 btnHudPause.addEventListener('click', pauseRace);
 
-const handleMute = () => { sound.init(); sound.toggleMute(); syncMuteButtons(); };
+const handleMute = () => { sound.unlockAndStartMusic(); sound.toggleMute(); syncMuteButtons(); };
 btnTitleMute.addEventListener('click', handleMute);
 btnPauseMute.addEventListener('click', handleMute);
 btnHudMute.addEventListener('click', handleMute);
@@ -1154,6 +1271,7 @@ async function init() {
       inputSteer: playerInputSteer,
       tiltEnabled,
       tiltSteer,
+      tiltTarget,
       tiltRaw,
       tiltBase,
       audio: sound.debugInfo(),
@@ -1161,6 +1279,28 @@ async function init() {
     startRace,
     recenterTilt,
     setTestSteer: (v) => { testAnalogSteer = v; },
+    rivalSpeeds: () => racers.filter((r) => !r.isPlayer).map((r) => ({ name: r.spec.name, speed: +r.speed.toFixed(1), wrecked: !!r.wreck })),
+    takedownInfo: () => ({ count: takedownCount, last: lastTakedown, boost: player.boost, callout: hudCallout.classList.contains('hidden') ? null : hudCallout.textContent,
+      wrecks: racers.filter((r) => r.wreck).map((r) => ({ name: r.spec.name, t: +r.wreck.t.toFixed(2), x: +r.wreck.x.toFixed(1), y: +r.wreck.y.toFixed(2), z: +r.wreck.z.toFixed(1), roll: +r.wreck.roll.toFixed(2) })) }),
+    setupTakedownTest: (boosting = true) => {
+      // Test-only: put the nearest rival straight ahead of the player, optionally boosting
+      const r = racers.find((q) => !q.isPlayer);
+      const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+      const tx = player.x + fx * 4.2, tz = player.z + fz * 4.2;
+      const pr = track.project(tx, tz, player.s);
+      r.s = pr.s;
+      const f = track.sampleAtS(pr.s);
+      r.lane = (tx - f.pos.x) * f.right.x + (tz - f.pos.z) * f.right.z;
+      r.aiLaneTarget = r.lane; // test-only: hold the line so the boost hit is direct
+      r.aiLaneTimer = 6;
+      r.totalS = player.totalS + 6;
+      r.wreck = null;
+      player.boost = 0.5;
+      player.isBoosting = boosting;
+      if (boosting) testBoostHold = true;
+      return { rival: r.spec.name, lane: r.lane };
+    },
+    clearTestBoost: () => { testBoostHold = false; },
     bendAhead: (dist = 70) => {
       const a = track.sampleAtS(player.s).tangent;
       const b = track.sampleAtS(player.s + dist).tangent;

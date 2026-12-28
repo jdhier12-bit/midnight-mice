@@ -33,13 +33,95 @@ export class SoundEngine {
     this.driftGain = null;
     this.driftActive = false;
     this.synthDrift = null;
+    this.musicEl = null;
+    this.silentUnlocked = false;
   }
 
-  // Fetch + decode the bundled Suno MP3s. Safe to call before a gesture (decode only).
+  ensureContext() {
+    if (this.ctx) return this.ctx;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    this.ctx = new AudioCtx();
+    this.masterGain = this.ctx.createGain();
+    this.masterGain.gain.value = this.muted ? 0 : 0.92;
+    this.masterGain.connect(this.ctx.destination);
+    this.sfxGain = this.ctx.createGain();
+    this.sfxGain.gain.value = 1.0;
+    this.sfxGain.connect(this.masterGain);
+    this.musicGain = this.ctx.createGain();
+    this.musicGain.gain.value = 0.0;
+    this.musicGain.connect(this.masterGain);
+    return this.ctx;
+  }
+
+  bindMusicElement() {
+    if (this.musicEl) return;
+    const el = document.getElementById('music-audio');
+    if (!el) return;
+    this.musicEl = el;
+    el.loop = true;
+    el.preload = 'auto';
+    el.volume = 0.30;
+    el.muted = this.muted;
+    const mark = () => { if (!this.filesLoaded.includes('music')) this.filesLoaded.push('music'); };
+    el.addEventListener('canplaythrough', mark);
+    el.addEventListener('loadeddata', mark);
+    if (el.readyState >= 2) mark();
+    try { el.load(); } catch {}
+  }
+
+  preload() {
+    this.bindMusicElement();
+    this.ensureContext();
+    this.loadFiles();
+  }
+
+  // Must run synchronously inside a user gesture. No awaits before play/resume.
+  unlockAndStartMusic() {
+    this.bindMusicElement();
+    this.ensureContext();
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    } catch {}
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+        try { this.ctx.resume(); } catch {}
+      }
+      if (!this.silentUnlocked) {
+        try {
+          const buf = this.ctx.createBuffer(1, 1, 22050);
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(this.ctx.destination);
+          src.start(0);
+          this.silentUnlocked = true;
+        } catch {}
+      }
+    }
+    if (this.musicEl && !this.muted) {
+      this.musicEl.loop = true;
+      this.musicEl.volume = 0.30;
+      this.musicEl.muted = false;
+      if (this.musicEl.paused) {
+        const playPromise = this.musicEl.play();
+        if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => {});
+      }
+    }
+    this.init();
+    this.loadFiles();
+  }
+
+  resumeIfSuspended() {
+    if (this.ctx && (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted')) {
+      try { this.ctx.resume(); } catch {}
+    }
+  }
+
   loadFiles() {
     if (this.filesRequested) return;
+    if (!this.ensureContext()) return;
     this.filesRequested = true;
-    const names = ['music', 'sfx_engine', 'sfx_boost', 'sfx_drift', 'sfx_crash'];
+    const names = ['sfx_engine', 'sfx_boost', 'sfx_drift', 'sfx_crash'];
     for (const name of names) {
       fetch('./assets/audio/' + name + '.mp3')
         .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('missing'))))
@@ -63,15 +145,7 @@ export class SoundEngine {
   }
 
   _startFileMusic() {
-    if (!this.ctx || this.musicSrc || !this.buffers.music) return;
     if (this.musicTimer) { clearInterval(this.musicTimer); this.musicTimer = null; }
-    this.musicGain.gain.value = 0.28;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.buffers.music;
-    src.loop = true;
-    src.connect(this.musicGain);
-    src.start();
-    this.musicSrc = src;
   }
 
   _startFileEngine() {
@@ -102,6 +176,7 @@ export class SoundEngine {
   }
 
   _playBuffer(name, volume, rate = 1) {
+    this.resumeIfSuspended();
     if (!this.ctx || !this.buffers[name]) return false;
     const src = this.ctx.createBufferSource();
     src.buffer = this.buffers[name];
@@ -157,7 +232,10 @@ export class SoundEngine {
       initialized: this.initialized,
       ctxState: this.ctx ? this.ctx.state : null,
       filesLoaded: [...this.filesLoaded].sort(),
-      musicFromFile: !!this.musicSrc,
+      musicFromFile: !!(this.musicEl && this.musicEl.readyState >= 2),
+      musicPaused: this.musicEl ? this.musicEl.paused : null,
+      musicVolume: this.musicEl ? this.musicEl.volume : null,
+      musicLoop: this.musicEl ? this.musicEl.loop : null,
       engineFromFile: !!this.engineSrc,
       enginePlaybackRate: this.engineSrc ? Number(this.engineSrc.playbackRate.value.toFixed(3)) : null,
       driftFromFile: !!this.driftSrc,
@@ -166,34 +244,16 @@ export class SoundEngine {
   }
 
   init() {
+    this.bindMusicElement();
     if (this.initialized) {
-      if (this.ctx && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      }
+      this.resumeIfSuspended();
       return;
     }
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-
-    this.ctx = new AudioCtx();
-    this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.92;
-    this.masterGain.connect(this.ctx.destination);
-
-    // SFX loud & clear (1.0), music balanced underneath (0.24)
-    this.sfxGain = this.ctx.createGain();
-    this.sfxGain.gain.value = 1.0;
-    this.sfxGain.connect(this.masterGain);
-
-    this.musicGain = this.ctx.createGain();
-    this.musicGain.gain.value = 0.24;
-    this.musicGain.connect(this.masterGain);
+    if (!this.ensureContext()) return;
 
     this._setupEngine();
     this._setupRainAmbience();
-    this._startMusicLoop(); // procedural fallback until music.mp3 is decoded
     this.loadFiles();
-    if (this.buffers.music) this._startFileMusic();
     if (this.buffers.sfx_engine) this._startFileEngine();
     if (this.buffers.sfx_drift) this._startFileDrift();
 
@@ -204,6 +264,14 @@ export class SoundEngine {
     this.muted = !!muted;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.92, this.ctx.currentTime, 0.03);
+    }
+    if (this.musicEl) {
+      this.musicEl.muted = this.muted;
+      if (this.muted) this.musicEl.pause();
+      else if (this.musicEl.paused) {
+        const playPromise = this.musicEl.play();
+        if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => {});
+      }
     }
   }
 
@@ -267,6 +335,7 @@ export class SoundEngine {
 
   updateEngine(speedRatio, isBoosting, isRacing) {
     if (!this.initialized || !this.ctx) return;
+    this.resumeIfSuspended();
     const now = this.ctx.currentTime;
     if (this.engineSrc && this.engineFileGain) {
       const clampedR = Math.max(0, Math.min(1.35, speedRatio));
@@ -293,6 +362,7 @@ export class SoundEngine {
 
   playCountdown(isGo = false) {
     if (!this.initialized || !this.ctx) return;
+    this.resumeIfSuspended();
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -312,6 +382,7 @@ export class SoundEngine {
 
   playBoostStart() {
     if (!this.initialized || !this.ctx) return;
+    this.resumeIfSuspended();
     if (this._playBuffer('sfx_boost', 1.0)) return;
     const now = this.ctx.currentTime;
     // Punchy turbine whoosh + rising harmonic chord
@@ -334,8 +405,40 @@ export class SoundEngine {
     osc.stop(now + 0.45);
   }
 
+  // Boost takedown: full-volume crash impact + punchy rising hit/chime layer
+  playTakedown() {
+    if (!this.initialized || !this.ctx) return;
+    this.resumeIfSuspended();
+    if (!this._playBuffer('sfx_crash', 1.0)) this.playBump(1.0);
+    const now = this.ctx.currentTime;
+    // Low punch
+    const k = this.ctx.createOscillator();
+    const kg = this.ctx.createGain();
+    k.type = 'sine';
+    k.frequency.setValueAtTime(160, now);
+    k.frequency.exponentialRampToValueAtTime(40, now + 0.22);
+    kg.gain.setValueAtTime(0.9, now);
+    kg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    k.connect(kg); kg.connect(this.sfxGain);
+    k.start(now); k.stop(now + 0.3);
+    // Bright takedown chime
+    [659.25, 987.77, 1318.5, 1975.5].forEach((freq, i) => {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = i % 2 ? 'square' : 'triangle';
+      const t = now + 0.04 + i * 0.06;
+      o.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(i % 2 ? 0.16 : 0.34, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      o.connect(g); g.connect(this.sfxGain);
+      o.start(t); o.stop(t + 0.36);
+    });
+  }
+
   playBump(intensity = 0.7) {
     if (!this.initialized || !this.ctx) return;
+    this.resumeIfSuspended();
     if (this._playBuffer('sfx_crash', Math.min(1.0, 0.7 + intensity * 0.3), 0.96 + Math.random() * 0.08)) return;
     const now = this.ctx.currentTime;
     const vol = Math.min(0.65, Math.max(0.2, intensity * 0.55));
@@ -354,6 +457,7 @@ export class SoundEngine {
 
   playOvertake() {
     if (!this.initialized || !this.ctx) return;
+    this.resumeIfSuspended();
     const now = this.ctx.currentTime;
     [587.33, 880].forEach((freq, idx) => {
       const osc = this.ctx.createOscillator();
@@ -373,6 +477,7 @@ export class SoundEngine {
 
   playLapChime() {
     if (!this.initialized || !this.ctx) return;
+    this.resumeIfSuspended();
     const now = this.ctx.currentTime;
     [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
       const osc = this.ctx.createOscillator();
@@ -392,6 +497,7 @@ export class SoundEngine {
 
   playFinishFanfare(won = true) {
     if (!this.initialized || !this.ctx) return;
+    this.resumeIfSuspended();
     const now = this.ctx.currentTime;
     const notes = won
       ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
