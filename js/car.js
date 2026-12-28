@@ -110,6 +110,10 @@ export class MouseRacer {
     this.isPlayer = spec.isPlayer;
 
     // Track-space kinematics
+    this.worldDriven = false;
+    this.x = 0; this.y = 0; this.z = 0; this.yaw = 0;
+    this.vx = 0; this.vz = 0;
+    this.slipAngle = 0;
     this.s = startS;
     this.totalS = startS;
     this.lane = startLane;        // lateral offset in meters (-left ocean, +right cliff)
@@ -334,16 +338,22 @@ export class MouseRacer {
   }
 
   updateVisuals(dt, time, track) {
-    const f = track.sampleAtS(this.s);
-    const worldPos = f.pos.clone().addScaledVector(f.right, this.lane);
-    this.root.position.copy(worldPos);
-
-    // Orient car along track tangent (+ slight steering slip yaw)
     // Remember: in glTF Y-up, our roadster front faces -Z!
-    const baseYaw = Math.atan2(-f.tangent.x, -f.tangent.z);
-    const targetSlip = -this.steer * (this.isDrifting ? 0.24 : 0.10);
-    this.visualYaw += (targetSlip - this.visualYaw) * Math.min(1, dt * 10);
-    this.root.rotation.set(0, baseYaw + this.visualYaw, 0);
+    if (this.worldDriven) {
+      // Player: real world-space position + real heading (never snapped to the track spline)
+      this.root.position.set(this.x, this.y, this.z);
+      this.root.rotation.set(0, this.yaw, 0);
+    } else {
+      const f = track.sampleAtS(this.s);
+      const worldPos = f.pos.clone().addScaledVector(f.right, this.lane);
+      this.root.position.copy(worldPos);
+
+      // Rivals follow their racing line along the track tangent (+ slight steering slip yaw)
+      const baseYaw = Math.atan2(-f.tangent.x, -f.tangent.z);
+      const targetSlip = -this.steer * (this.isDrifting ? 0.24 : 0.10);
+      this.visualYaw += (targetSlip - this.visualYaw) * Math.min(1, dt * 10);
+      this.root.rotation.set(0, baseYaw + this.visualYaw, 0);
+    }
 
     // Body roll on turns + squat on boost
     const targetRoll = this.steer * (this.isDrifting ? 0.12 : 0.065);
@@ -400,7 +410,7 @@ export class MouseRacer {
     }
 
     // Tire water spray particles
-    const sprayAlpha = Math.max(0, Math.min(0.55, (this.speed - 8) / 55));
+    const sprayAlpha = Math.min(0.85, Math.max(0, Math.min(0.55, (this.speed - 8) / 55)) + (this.isDrifting ? 0.3 : 0));
     for (let i = 0; i < this.spraySprites.length; i++) {
       const sp = this.spraySprites[i];
       const cyc = ((time * (2.6 + this.speed * 0.05) + sp.userData.phase) % 1);

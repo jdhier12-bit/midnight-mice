@@ -185,6 +185,51 @@ export class CoastalTrack {
     return { u, s: wrapped, pos, tangent, right, normal };
   }
 
+  // Project a world (x, z) onto the track centerline. Used ONLY for lap progress,
+  // race position and guardrail limits — never to steer or move the player.
+  project(x, z, hintS = null) {
+    const n = this.frameCount;
+    let best = 0;
+    let bestD = Infinity;
+    const scan = (i) => {
+      const p = this.frames[i].pos;
+      const dx = x - p.x, dz = z - p.z;
+      const d = dx * dx + dz * dz;
+      if (d < bestD) { bestD = d; best = i; }
+    };
+    if (hintS != null) {
+      const hint = Math.round((hintS / this.length) * n);
+      for (let k = -45; k <= 45; k++) scan(((hint + k) % n + n) % n);
+      if (bestD > 60 * 60) { bestD = Infinity; for (let i = 0; i < n; i++) scan(i); }
+    } else {
+      for (let i = 0; i < n; i++) scan(i);
+    }
+    // Refine against the two segments adjacent to the closest sample
+    let bestRes = null;
+    for (const off of [-1, 0]) {
+      const i0 = ((best + off) % n + n) % n;
+      const i1 = (i0 + 1) % n;
+      const a = this.frames[i0], b = this.frames[i1];
+      const sx = b.pos.x - a.pos.x, sz = b.pos.z - a.pos.z;
+      const len2 = sx * sx + sz * sz || 1;
+      let t = ((x - a.pos.x) * sx + (z - a.pos.z) * sz) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const px = a.pos.x + sx * t, pz = a.pos.z + sz * t;
+      const d = (x - px) ** 2 + (z - pz) ** 2;
+      if (!bestRes || d < bestRes.d) bestRes = { d, i0, i1, t };
+    }
+    const a = this.frames[bestRes.i0], b = this.frames[bestRes.i1];
+    const t = bestRes.t;
+    const pos = new THREE.Vector3().lerpVectors(a.pos, b.pos, t);
+    const tangent = new THREE.Vector3().lerpVectors(a.tangent, b.tangent, t).normalize();
+    const right = new THREE.Vector3().lerpVectors(a.right, b.right, t).normalize();
+    const segLen = this.length / n;
+    let s = (bestRes.i0 + t) * segLen;
+    s = ((s % this.length) + this.length) % this.length;
+    const lane = (x - pos.x) * right.x + (z - pos.z) * right.z;
+    return { s, lane, pos, tangent, right, y: pos.y };
+  }
+
   _buildRoad() {
     const segs = 360;
     const positions = [];

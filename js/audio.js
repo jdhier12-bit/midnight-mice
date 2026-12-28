@@ -21,6 +21,148 @@ export class SoundEngine {
 
     this.musicTimer = null;
     this.musicStep = 0;
+
+    // Real Suno audio files (with synth fallback if a file is missing/undecodable)
+    this.buffers = {};
+    this.filesRequested = false;
+    this.filesLoaded = [];
+    this.musicSrc = null;
+    this.engineSrc = null;
+    this.engineFileGain = null;
+    this.driftSrc = null;
+    this.driftGain = null;
+    this.driftActive = false;
+    this.synthDrift = null;
+  }
+
+  // Fetch + decode the bundled Suno MP3s. Safe to call before a gesture (decode only).
+  loadFiles() {
+    if (this.filesRequested) return;
+    this.filesRequested = true;
+    const names = ['music', 'sfx_engine', 'sfx_boost', 'sfx_drift', 'sfx_crash'];
+    for (const name of names) {
+      fetch('./assets/audio/' + name + '.mp3')
+        .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('missing'))))
+        .then((ab) => new Promise((resolve, reject) => {
+          const p = this.ctx.decodeAudioData(ab, resolve, reject);
+          if (p && typeof p.then === 'function') p.then(resolve, reject);
+        }))
+        .then((buf) => {
+          this.buffers[name] = buf;
+          this.filesLoaded.push(name);
+          this._onFileReady(name);
+        })
+        .catch(() => { /* fall back to synth for this sound */ });
+    }
+  }
+
+  _onFileReady(name) {
+    if (name === 'music') this._startFileMusic();
+    if (name === 'sfx_engine') this._startFileEngine();
+    if (name === 'sfx_drift') this._startFileDrift();
+  }
+
+  _startFileMusic() {
+    if (!this.ctx || this.musicSrc || !this.buffers.music) return;
+    if (this.musicTimer) { clearInterval(this.musicTimer); this.musicTimer = null; }
+    this.musicGain.gain.value = 0.28;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.buffers.music;
+    src.loop = true;
+    src.connect(this.musicGain);
+    src.start();
+    this.musicSrc = src;
+  }
+
+  _startFileEngine() {
+    if (!this.ctx || this.engineSrc || !this.buffers.sfx_engine) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.buffers.sfx_engine;
+    src.loop = true;
+    this.engineFileGain = this.ctx.createGain();
+    this.engineFileGain.gain.value = 0.0;
+    src.connect(this.engineFileGain);
+    this.engineFileGain.connect(this.sfxGain);
+    src.start();
+    this.engineSrc = src;
+    if (this.engineGain) this.engineGain.gain.value = 0; // silence synth engine
+  }
+
+  _startFileDrift() {
+    if (!this.ctx || this.driftSrc || !this.buffers.sfx_drift) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.buffers.sfx_drift;
+    src.loop = true;
+    this.driftGain = this.ctx.createGain();
+    this.driftGain.gain.value = 0;
+    src.connect(this.driftGain);
+    this.driftGain.connect(this.sfxGain);
+    src.start();
+    this.driftSrc = src;
+  }
+
+  _playBuffer(name, volume, rate = 1) {
+    if (!this.ctx || !this.buffers[name]) return false;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.buffers[name];
+    src.playbackRate.value = rate;
+    const g = this.ctx.createGain();
+    g.gain.value = volume;
+    src.connect(g);
+    g.connect(this.sfxGain);
+    src.start();
+    return true;
+  }
+
+  setDrifting(active) {
+    active = !!active;
+    if (!this.initialized || !this.ctx) { this.driftActive = active; return; }
+    if (active === this.driftActive) return;
+    this.driftActive = active;
+    const now = this.ctx.currentTime;
+    if (this.driftGain) {
+      this.driftGain.gain.setTargetAtTime(active ? 0.85 : 0, now, active ? 0.05 : 0.12);
+    } else {
+      this._setSynthDrift(active);
+    }
+  }
+
+  _setSynthDrift(active) {
+    const ctx = this.ctx;
+    if (!this.synthDrift) {
+      const bufferSize = ctx.sampleRate * 2;
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+      noise.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 2400;
+      filter.Q.value = 3.5;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      noise.start();
+      this.synthDrift = gain;
+    }
+    this.synthDrift.gain.setTargetAtTime(active ? 0.32 : 0, ctx.currentTime, 0.08);
+  }
+
+  debugInfo() {
+    return {
+      initialized: this.initialized,
+      ctxState: this.ctx ? this.ctx.state : null,
+      filesLoaded: [...this.filesLoaded].sort(),
+      musicFromFile: !!this.musicSrc,
+      engineFromFile: !!this.engineSrc,
+      enginePlaybackRate: this.engineSrc ? Number(this.engineSrc.playbackRate.value.toFixed(3)) : null,
+      driftFromFile: !!this.driftSrc,
+      drifting: this.driftActive,
+    };
   }
 
   init() {
@@ -49,7 +191,11 @@ export class SoundEngine {
 
     this._setupEngine();
     this._setupRainAmbience();
-    this._startMusicLoop();
+    this._startMusicLoop(); // procedural fallback until music.mp3 is decoded
+    this.loadFiles();
+    if (this.buffers.music) this._startFileMusic();
+    if (this.buffers.sfx_engine) this._startFileEngine();
+    if (this.buffers.sfx_drift) this._startFileDrift();
 
     this.initialized = true;
   }
@@ -122,6 +268,17 @@ export class SoundEngine {
   updateEngine(speedRatio, isBoosting, isRacing) {
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;
+    if (this.engineSrc && this.engineFileGain) {
+      const clampedR = Math.max(0, Math.min(1.35, speedRatio));
+      const rate = 0.72 + clampedR * 0.62 + (isBoosting ? 0.16 : 0);
+      this.engineSrc.playbackRate.setTargetAtTime(rate, now, 0.06);
+      const g = isRacing ? (0.62 + clampedR * 0.33 + (isBoosting ? 0.1 : 0)) : 0.34;
+      this.engineFileGain.gain.setTargetAtTime(g, now, 0.08);
+      if (this.rainGain) {
+        this.rainGain.gain.setTargetAtTime(isRacing ? 0.06 + clampedR * 0.05 : 0.035, now, 0.15);
+      }
+      return;
+    }
     const clamped = Math.max(0, Math.min(1.35, speedRatio));
     const baseFreq = 58 + clamped * 112 + (isBoosting ? 36 : 0);
     this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.05);
@@ -155,6 +312,7 @@ export class SoundEngine {
 
   playBoostStart() {
     if (!this.initialized || !this.ctx) return;
+    if (this._playBuffer('sfx_boost', 1.0)) return;
     const now = this.ctx.currentTime;
     // Punchy turbine whoosh + rising harmonic chord
     const osc = this.ctx.createOscillator();
@@ -178,6 +336,7 @@ export class SoundEngine {
 
   playBump(intensity = 0.7) {
     if (!this.initialized || !this.ctx) return;
+    if (this._playBuffer('sfx_crash', Math.min(1.0, 0.7 + intensity * 0.3), 0.96 + Math.random() * 0.08)) return;
     const now = this.ctx.currentTime;
     const vol = Math.min(0.65, Math.max(0.2, intensity * 0.55));
     const osc = this.ctx.createOscillator();
