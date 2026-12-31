@@ -721,3 +721,36 @@ html, body {
   opacity: 1;
   z-index: 2;
 }
+
+/* Quiet live tilt preview on title screen */
+.title-tilt-meter {
+  position: relative;
+  display: inline-block;
+  width: 58px;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(240, 184, 87, 0.45);
+  vertical-align: middle;
+  margin-left: 2px;
+}
+.title-tilt-meter::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.35);
+}
+.title-tilt-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f0b857;
+  box-shadow: 0 0 8px rgba(240, 184, 87, 0.85);
+  transform: translate(-50%, -50%);
+}

@@ -1,8 +1,8 @@
 
 import * as THREE from 'three';
-import { CoastalTrack, HALF_ROAD } from './track.js?v=4';
-import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=4';
-import { SoundEngine } from './audio.js?v=4';
+import { CoastalTrack, HALF_ROAD } from './track.js?v=5';
+import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=5';
+import { SoundEngine } from './audio.js?v=5';
 
 const TOTAL_LAPS = 3;
 const LANE_LIMIT = HALF_ROAD - 1.35;
@@ -30,17 +30,16 @@ const steerPad = document.getElementById('steer-pad');
 const steerLeftZone = document.getElementById('steer-left-zone');
 const steerRightZone = document.getElementById('steer-right-zone');
 const steerIndicator = document.getElementById('steer-indicator');
+const titleTiltDot = document.getElementById('title-tilt-dot');
 const btnBoost = document.getElementById('btn-boost');
 const btnDrift = document.getElementById('btn-drift');
 
 const btnStart = document.getElementById('btn-start');
 const btnTitleTilt = document.getElementById('btn-title-tilt');
-const btnTitleInvert = document.getElementById('btn-title-invert');
 const btnTitleMute = document.getElementById('btn-title-mute');
 const btnHudMute = document.getElementById('btn-hud-mute');
 const btnHudPause = document.getElementById('btn-hud-pause');
 const btnPauseTilt = document.getElementById('btn-pause-tilt');
-const btnPauseInvert = document.getElementById('btn-pause-invert');
 const btnPauseMute = document.getElementById('btn-pause-mute');
 const btnResume = document.getElementById('btn-resume');
 const btnRestartPause = document.getElementById('btn-restart-pause');
@@ -155,7 +154,6 @@ let tiltEnabled = (() => {
   } catch {}
   return !!isTouchDevice;
 })();
-let tiltInvert = (() => { try { return localStorage.getItem(TILT_INVERT_KEY) === '1'; } catch { return false; } })();
 let tiltRaw = null;        // signed tilt angle in degrees (+ = steer right)
 let tiltBase = null;       // neutral calibration point
 let tiltSteer = 0;
@@ -956,6 +954,7 @@ function updateCamera(dt, time) {
 }
 
 function updateHUD(dt) {
+  if (titleTiltDot) titleTiltDot.style.left = `${50 + tiltSteer * 40}%`;
   if (gameState !== 'RACING' && gameState !== 'COUNTDOWN') return;
 
   const standings = getStandings();
@@ -1033,18 +1032,6 @@ function recenterTilt() {
   tiltTarget = 0;
 }
 
-function syncInvertButtons() {
-  if (btnTitleInvert) btnTitleInvert.textContent = tiltInvert ? 'Tilt: Flipped' : 'Flip Tilt';
-  if (btnPauseInvert) btnPauseInvert.textContent = tiltInvert ? 'Flip Tilt: Flipped' : 'Flip Tilt: Normal';
-}
-function toggleTiltInvert() {
-  sound.unlockAndStartMusic();
-  tiltInvert = !tiltInvert;
-  try { localStorage.setItem(TILT_INVERT_KEY, tiltInvert ? '1' : '0'); } catch {}
-  tiltSteer = -tiltSteer;
-  tiltTarget = -tiltTarget;
-  syncInvertButtons();
-}
 
 function toggleTilt() {
   sound.unlockAndStartMusic();
@@ -1071,16 +1058,18 @@ function currentScreenAngle() {
 function onDeviceOrientation(e) {
   if (e.beta == null && e.gamma == null) return;
   const ang = currentScreenAngle();
+  // Project beta through asin(sin(beta)) so tilting right keeps the same sign even if
+  // the phone is held slightly past vertical (|beta| > 90 deg, e.g. reclined).
+  const betaDeg = Math.asin(Math.sin((e.beta || 0) * Math.PI / 180)) * (180 / Math.PI);
+  const gammaDeg = e.gamma || 0;
   let v;
-  // Landscape steering-wheel tilt uses beta. Derived from the W3C rotation order:
-  //  angle 90  (portrait top -> screen left):  +beta = right side down = steer RIGHT
-  //  angle 270 (portrait top -> screen right): -beta = right side down = steer RIGHT
-  // v3: Joseph's iPhone playtest said "tilt right goes left", so the whole output is negated
-  // (the opposite sign between angle 90 and angle 270 is preserved).
-  if (ang === 90) v = -(e.beta || 0);
-  else if (ang === -90 || ang === 270) v = (e.beta || 0);
-  else if (ang === 180) v = (e.gamma || 0);
-  else v = -(e.gamma || 0);
+  // Landscape steering-wheel tilt uses beta (W3C & modern iOS Safari):
+  //  angle 90  (CCW, portrait top -> screen left):  right edge down => top (+Y) up   => +beta => steer RIGHT (+1)
+  //  angle 270 / -90 (CW, portrait top -> screen right): right edge down => top (+Y) down => -beta => steer RIGHT (+1)
+  if (ang === 90) v = betaDeg;
+  else if (ang === -90 || ang === 270) v = -betaDeg;
+  else if (ang === 180) v = -gammaDeg;
+  else v = gammaDeg;
   if (tiltAngleSeen !== null && ang !== tiltAngleSeen) tiltRecenterPending = true;
   tiltAngleSeen = ang;
   tiltRaw = v;
@@ -1089,14 +1078,13 @@ function onDeviceOrientation(e) {
     tiltRecenterPending = false;
   }
   let d = v - tiltBase;
-  // wrap-safe (beta ranges -180..180)
   if (d > 180) d -= 360;
   if (d < -180) d += 360;
   const mag = Math.abs(d);
   if (mag <= TILT_DEADZONE_DEG) { tiltTarget = 0; return; }
   let t = Math.min(1, (mag - TILT_DEADZONE_DEG) / (TILT_FULL_LOCK_DEG - TILT_DEADZONE_DEG));
   t = Math.pow(t, TILT_CURVE_EXP);
-  tiltTarget = (tiltInvert ? -1 : 1) * Math.sign(d) * t;
+  tiltTarget = Math.sign(d) * t;
 }
 
 function smoothTilt(dt) {
@@ -1215,9 +1203,6 @@ btnHudMute.addEventListener('click', handleMute);
 
 btnTitleTilt.addEventListener('click', toggleTilt);
 btnPauseTilt.addEventListener('click', toggleTilt);
-if (btnTitleInvert) btnTitleInvert.addEventListener('click', toggleTiltInvert);
-if (btnPauseInvert) btnPauseInvert.addEventListener('click', toggleTiltInvert);
-syncInvertButtons();
 
 btnDismissRotate.addEventListener('click', () => {
   rotateDismissed = true;
@@ -1266,6 +1251,9 @@ async function init() {
 
   // Expose lightweight debug/test handle
   window.__MIDNIGHT_MICE__ = {
+    getTiltState: () => ({ tiltEnabled, tiltSteer, tiltTarget, tiltRaw, tiltBase, angle: currentScreenAngle(), playerSteer: player.steer, playerYaw: player.yaw, playerX: player.x, playerZ: player.z }),
+    recenterTilt: () => recenterTilt(),
+    stepPhysics: (dt = 0.05, n = 1) => { for (let i = 0; i < n; i++) { updatePhysics(dt); updateHUD(dt); } },
     getState: () => ({
       gameState,
       fps: Math.round(currentFps),
