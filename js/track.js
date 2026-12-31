@@ -1,5 +1,7 @@
 
 import * as THREE from 'three';
+import { Water } from 'three/addons/objects/Water.js';
+import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createCrossedCardGeometry } from './pbr.js?v=6';
 
 export const ROAD_WIDTH = 16.5;
 export const HALF_ROAD = ROAD_WIDTH * 0.5;
@@ -461,7 +463,7 @@ export class CoastalTrack {
       const ridgeH = 14 + Math.sin(u * Math.PI * 10) * 6 + Math.cos(u * Math.PI * 22) * 3.5;
       const peakH = 38 + Math.sin(u * Math.PI * 6 + 1.1) * 14 + Math.cos(u * Math.PI * 14) * 7;
 
-      positions.push(p0.x, p0.y - 0.6, p0.z);
+      positions.push(p0.x, p0.y - 6.0, p0.z);
       positions.push(p1.x, p1.y + ridgeH, p1.z);
       positions.push(p2.x, p2.y + peakH, p2.z);
 
@@ -472,95 +474,100 @@ export class CoastalTrack {
       }
     }
 
+    // Add UVs so Poly Haven cliff_rock PBR maps cleanly with zero stretching
+    const cliffUvs = [];
+    for (let i = 0; i <= segs; i++) {
+      const v = (i / segs) * 42;
+      cliffUvs.push(0, v, 2.2, v, 5.5, v);
+    }
     const cliffGeo = new THREE.BufferGeometry();
     cliffGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    cliffGeo.setAttribute('uv', new THREE.Float32BufferAttribute(cliffUvs, 2));
     cliffGeo.setIndex(indices);
     cliffGeo.computeVertexNormals();
 
+    const rockPbr = loadPbrSet('cliff_rock', [2, 2]);
     const cliffMat = new THREE.MeshStandardMaterial({
-      color: 0x111924,
+      map: rockPbr.map,
+      normalMap: rockPbr.normalMap,
+      normalScale: new THREE.Vector2(1.2, 1.2),
+      roughnessMap: rockPbr.roughnessMap,
+      color: 0x263244,
       roughness: 0.92,
-      metalness: 0.05,
-      flatShading: true,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
     });
     this.group.add(new THREE.Mesh(cliffGeo, cliffMat));
 
-    // Central island mountain dome to close the interior silhouette
-    const domeGeo = new THREE.ConeGeometry(165, 62, 18);
+    // Central island mountain ridge with textured rock
+    const domeGeo = new THREE.ConeGeometry(165, 62, 24);
     const domeMat = new THREE.MeshStandardMaterial({
-      color: 0x0d1520,
+      map: rockPbr.map,
+      normalMap: rockPbr.normalMap,
+      color: 0x263244,
       roughness: 0.95,
-      flatShading: true,
     });
     const dome = new THREE.Mesh(domeGeo, domeMat);
     dome.position.set(5, 24, 0);
     this.group.add(dome);
 
-    // Stylized coastal pine trees along the right hillside
-    const treeCount = 130;
-    const foliageMat = new THREE.MeshStandardMaterial({
-      color: 0x10221c,
+    // Realistic non-blobby coastal pine trees using crossed alpha-cutout botanical foliage cards + bark trunks
+    const treeCount = 135;
+    const barkPbr = loadPbrSet('bark', [1, 2]);
+    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.28, 3.6, 8);
+    trunkGeo.translate(0, 1.8, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({
+      map: barkPbr.map,
+      normalMap: barkPbr.normalMap,
+      color: 0x504038,
       roughness: 0.92,
-      flatShading: true,
     });
-    const lowerGeo = new THREE.ConeGeometry(1.9, 4.4, 8);
-    const upperGeo = new THREE.ConeGeometry(1.3, 3.6, 8);
-    const lowerTrees = new THREE.InstancedMesh(lowerGeo, foliageMat, treeCount);
-    const upperTrees = new THREE.InstancedMesh(upperGeo, foliageMat, treeCount);
+    const cardTex = loadFoliageCard('coast_pine_card');
+    const cardGeo = createCrossedCardGeometry(5.6, 6.2, 1.8, 3);
+    const cardMat = new THREE.MeshStandardMaterial({
+      map: cardTex,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+      roughness: 0.88,
+      color: 0x8aa89c,
+    });
+
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
+    const canopies = new THREE.InstancedMesh(cardGeo, cardMat, treeCount);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < treeCount; i++) {
       const u = (i / treeCount) + (Math.sin(i * 19.3) * 0.004);
       const f = this.sampleAtS(((u % 1) + 1) % 1 * this.length);
       const dist = RAIL_OFFSET + 8.5 + ((i * 37) % 22);
       const p = f.pos.clone().addScaledVector(f.right, dist);
-      const sc = 0.7 + ((i * 17) % 10) * 0.085;
-      const baseY = p.y + (dist - RAIL_OFFSET) * 0.50;
-      dummy.position.set(p.x, baseY + 1.8 * sc, p.z);
+      const sc = 0.85 + ((i * 17) % 10) * 0.085;
+      const baseY = p.y + (dist - RAIL_OFFSET) * 0.34 - 1.6;
+      dummy.position.set(p.x, baseY, p.z);
       dummy.scale.set(sc, sc, sc);
-      dummy.rotation.set(0, i * 1.3, 0);
+      dummy.rotation.set(0, i * 1.37, 0);
       dummy.updateMatrix();
-      lowerTrees.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(p.x, baseY + 4.1 * sc, p.z);
-      dummy.scale.set(sc, sc, sc);
-      dummy.rotation.set(0, i * 1.3 + 0.5, 0);
-      dummy.updateMatrix();
-      upperTrees.setMatrixAt(i, dummy.matrix);
+      trunks.setMatrixAt(i, dummy.matrix);
+      canopies.setMatrixAt(i, dummy.matrix);
     }
-    lowerTrees.instanceMatrix.needsUpdate = true;
-    upperTrees.instanceMatrix.needsUpdate = true;
-    this.group.add(lowerTrees, upperTrees);
+    trunks.instanceMatrix.needsUpdate = true;
+    canopies.instanceMatrix.needsUpdate = true;
+    this.group.add(trunks, canopies);
   }
 
   _buildOceanAndBayLights() {
-    // Deep midnight ocean plane below the coastal highway
-    const oc = document.createElement('canvas');
-    oc.width = 256; oc.height = 256;
-    const octx = oc.getContext('2d');
-    octx.fillStyle = '#030b1a';
-    octx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 420; i++) {
-      const wx = Math.random() * 256;
-      const wy = Math.random() * 256;
-      const ww = 14 + Math.random() * 34;
-      octx.fillStyle = i % 5 === 0 ? 'rgba(135, 180, 230, 0.24)' : 'rgba(18, 46, 84, 0.36)';
-      octx.fillRect(wx, wy, ww, 2);
-    }
-    const oceanTex = new THREE.CanvasTexture(oc);
-    oceanTex.wrapS = THREE.RepeatWrapping;
-    oceanTex.wrapT = THREE.RepeatWrapping;
-    oceanTex.repeat.set(60, 60);
-    oceanTex.colorSpace = THREE.SRGBColorSpace;
-
-    const oceanGeo = new THREE.PlaneGeometry(2400, 2400, 32, 32);
-    oceanGeo.rotateX(-Math.PI / 2);
-    const oceanMat = new THREE.MeshStandardMaterial({
-      map: oceanTex,
-      color: 0x081a33,
-      roughness: 0.68,
-      metalness: 0.08,
+    // Realistic Three.js Water for moonlit midnight ocean
+    const waterGeo = new THREE.PlaneGeometry(2400, 2400);
+    this.ocean = new Water(waterGeo, {
+      textureWidth: 256,
+      textureHeight: 256,
+      waterNormals: loadWaterNormals(),
+      sunDirection: new THREE.Vector3(-0.5, 0.35, -0.75).normalize(),
+      sunColor: 0x99bbff,
+      waterColor: 0x051428,
+      distortionScale: 2.2,
+      fog: true,
     });
-    this.ocean = new THREE.Mesh(oceanGeo, oceanMat);
+    this.ocean.rotation.x = -Math.PI / 2;
     this.ocean.position.y = -4.2;
     this.group.add(this.ocean);
 
@@ -687,8 +694,8 @@ export class CoastalTrack {
   }
 
   update(time) {
-    if (this.ocean) {
-      this.ocean.position.y = -4.2 + Math.sin(time * 0.9) * 0.18;
+    if (this.ocean && this.ocean.material.uniforms && this.ocean.material.uniforms.time) {
+      this.ocean.material.uniforms.time.value = time * 0.38;
     }
   }
 }

@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-title" content="Squeaky Roadster" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#070c18" />
-  <title>Squeaky Roadster — Coastal Circuit</title>
+  <title>Squeaky Roadster — Grand Prix</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230b2154'/><circle cx='20' cy='22' r='11' fill='%236b4426'/><circle cx='44' cy='22' r='11' fill='%236b4426'/><circle cx='32' cy='36' r='15' fill='%236b4426'/><circle cx='26' cy='32' r='5' fill='%23f0b857'/><circle cx='38' cy='32' r='5' fill='%23f0b857'/></svg>" />
-  <link rel="stylesheet" href="./style.css?v=5" />
+  <link rel="stylesheet" href="./style.css?v=6" />
   <script type="importmap">
     {
       "imports": {
@@ -37,7 +37,7 @@
     <!-- Title Screen -->
     <div id="title-screen" class="screen">
       <div class="title-top-bar">
-        <div class="circuit-pill">COASTAL CIRCUIT • 3 LAPS • 6 RACERS</div>
+        <div id="circuit-pill" class="circuit-pill">LAKE COMO • 3 LAPS • 6 RACERS</div>
         <div class="title-toggles">
           <button id="btn-title-tilt" class="pill-btn" type="button" aria-pressed="false">Tilt: OFF</button>
           <button id="btn-title-mute" class="pill-btn" type="button" aria-pressed="false">🔊 Sound</button>
@@ -45,11 +45,29 @@
       </div>
 
       <div class="title-hero">
-        <div class="title-kicker">RAINY NIGHT GRAND PRIX</div>
+        <div id="title-kicker" class="title-kicker">SUNNY ITALIAN GRAND PRIX</div>
         <h1 class="game-title">SQUEAKY ROADSTER</h1>
-        <p class="game-subtitle">Vintage roadsters. Wet coastal asphalt. Six mice on the midnight run.</p>
+        <p id="title-subtitle" class="game-subtitle">Sunlit lakeside road. Pastel Italian villas &amp; cypresses on Lake Como.</p>
+        <div id="track-carousel" class="track-carousel" role="region" aria-label="Track select (swipe left or right)">
+          <button id="btn-track-prev" class="track-nav-btn" type="button" aria-label="Previous track">‹</button>
+          <div class="track-cards">
+            <button class="track-card" data-track="coast" type="button">
+              <span class="track-card-badge">NIGHT</span>
+              <span class="track-card-name">Midnight Coast</span>
+            </button>
+            <button class="track-card active" data-track="como" type="button">
+              <span class="track-card-badge">DAY • ITALY</span>
+              <span class="track-card-name">Lake Como</span>
+            </button>
+          </div>
+          <button id="btn-track-next" class="track-nav-btn" type="button" aria-label="Next track">›</button>
+        </div>
         <div class="title-actions">
           <button id="btn-start" class="btn-primary" type="button">START RACE</button>
+          <div class="track-dots" aria-hidden="true">
+            <span class="track-dot" data-track="coast"></span>
+            <span class="track-dot active" data-track="como"></span>
+          </div>
         </div>
         <div id="title-best-wrap" class="title-best hidden">
           Best Race: <span id="title-best-time">--:--.--</span>
@@ -169,6 +187,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=5"></script>
+  <script type="module" src="./js/main.js?v=6"></script>
 </body>
 </html>

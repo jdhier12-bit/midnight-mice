@@ -5,20 +5,20 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 export const RACER_SPECS = [
   {
     id: 'player',
-    name: 'You (Midnight)',
+    name: 'You (Red)',
     isPlayer: true,
-    paint: 0x0b2154,
-    trim: 0xdcb04a,
-    scarf: 0xc91b14,
+    paint: 0xc41018,
+    trim: 0xe6c36a,
+    scarf: 0xd91c18,
     fur: 0x6b4426,
     skill: 1.0,
     preferredLane: 0.0,
   },
   {
-    id: 'scarlet',
-    name: 'Scarlet',
+    id: 'azure',
+    name: 'Azure',
     isPlayer: false,
-    paint: 0x991218,
+    paint: 0x0d275c,
     trim: 0xdcb04a,
     scarf: 0xeec038,
     fur: 0x734a2b,
@@ -97,8 +97,8 @@ export async function loadCarAssets() {
   if (cachedRoadster && cachedMouse) return;
   const loader = new GLTFLoader();
   const [roadsterGltf, mouseGltf] = await Promise.all([
-    loader.loadAsync('./assets/roadster.glb'),
-    loader.loadAsync('./assets/mouse_driver.glb'),
+    loader.loadAsync('./assets/roadster.glb?v=6'),
+    loader.loadAsync('./assets/mouse_driver.glb?v=6'),
   ]);
   cachedRoadster = roadsterGltf.scene;
   cachedMouse = mouseGltf.scene;
@@ -161,10 +161,11 @@ export class MouseRacer {
     // Clone & customize materials per car
     const paintMat = new THREE.MeshPhysicalMaterial({
       color: this.spec.paint,
-      metalness: 0.55,
-      roughness: 0.16,
+      metalness: 0.42,
+      roughness: 0.13,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.07,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.35,
     });
     const trimMat = new THREE.MeshStandardMaterial({
       color: this.spec.trim,
@@ -189,10 +190,13 @@ export class MouseRacer {
       metalness: 0.0,
       side: THREE.DoubleSide,
     });
-    const furMat = new THREE.MeshStandardMaterial({
+    const furMat = new THREE.MeshPhysicalMaterial({
       color: this.spec.fur,
-      roughness: 0.78,
+      roughness: 0.88,
       metalness: 0.0,
+      sheen: 0.72,
+      sheenRoughness: 0.55,
+      sheenColor: new THREE.Color(0xc49468),
     });
 
     roadster.traverse((child) => {
@@ -202,6 +206,8 @@ export class MouseRacer {
       if (child.name === 'Wheel_RR') this.wheels.rr = child;
 
       if (child.isMesh && child.material) {
+        child.castShadow = true;
+        child.receiveShadow = true;
         const mName = child.material.name || '';
         if (mName.startsWith('CarPaint')) child.material = paintMat;
         else if (mName.startsWith('BrassTrim')) child.material = trimMat;
@@ -272,6 +278,7 @@ export class MouseRacer {
     });
     const redPool = new THREE.Mesh(redPoolGeo, redPoolMat);
     redPool.position.set(0, 0.04, 3.2);
+    this.redPool = redPool;
     this.root.add(redPool);
 
     // Warm headlight wet-road beam pool ahead of each car!
@@ -286,6 +293,7 @@ export class MouseRacer {
     });
     const headPool = new THREE.Mesh(headPoolGeo, headPoolMat);
     headPool.position.set(0, 0.04, -6.8);
+    this.headPool = headPool;
     this.root.add(headPool);
 
     // === TWIN BOOST EXHAUST FLAMES ===
@@ -336,6 +344,12 @@ export class MouseRacer {
       this.root.add(sp);
       this.spraySprites.push(sp);
     }
+  }
+
+  setDayMode(isDay) {
+    if (this.redPool) this.redPool.visible = !isDay;
+    if (this.headPool) this.headPool.visible = !isDay;
+    for (const sp of this.spraySprites) sp.visible = !isDay;
   }
 
   updateVisuals(dt, time, track) {

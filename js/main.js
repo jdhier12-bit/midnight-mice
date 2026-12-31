@@ -1,12 +1,45 @@
 
 import * as THREE from 'three';
-import { CoastalTrack, HALF_ROAD } from './track.js?v=5';
-import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=5';
-import { SoundEngine } from './audio.js?v=5';
+import { CoastalTrack, HALF_ROAD } from './track.js?v=6';
+import { LakeComoTrack, loadComoProps } from './como_track.js?v=6';
+import { loadHdriEnv } from './pbr.js?v=6';
+import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=6';
+import { SoundEngine } from './audio.js?v=6';
 
 const TOTAL_LAPS = 3;
 const LANE_LIMIT = HALF_ROAD - 1.35;
-const BEST_TIME_KEY = 'midnight_mice_best_race_v1';
+const TRACK_META = {
+  coast: {
+    id: 'coast',
+    pill: 'COASTAL CIRCUIT • 3 LAPS • 6 RACERS',
+    kicker: 'RAINY NIGHT GRAND PRIX',
+    subtitle: 'Vintage roadsters. Wet coastal asphalt. Six mice on the midnight run.',
+    finishSub: 'Midnight Coastal Champion',
+    bestKey: 'midnight_mice_best_race_v1',
+    isDay: false,
+  },
+  como: {
+    id: 'como',
+    pill: 'LAKE COMO • 3 LAPS • 6 RACERS',
+    kicker: 'SUNNY ITALIAN GRAND PRIX',
+    subtitle: 'Sunlit lakeside road. Pastel Italian villas & cypresses on Lake Como.',
+    finishSub: 'Lake Como Grand Prix Champion',
+    bestKey: 'midnight_mice_best_como_v1',
+    isDay: true,
+  },
+};
+const TRACK_ORDER = ['coast', 'como'];
+let activeTrackId = 'como';
+let tracks = {};
+let nightEnvTex = null;
+let dayEnvTex = null;
+let nightSkyTex = null;
+let daySkyTex = null;
+let wideScenicMode = false;
+let closeCarMode = false;
+let lowFpsStreak = 0;
+let qualityDegraded = false;
+
 
 // ===== DOM REFS =====
 const canvas = document.getElementById('game-canvas');
@@ -48,6 +81,13 @@ const btnRaceAgain = document.getElementById('btn-race-again');
 const btnFinishTitle = document.getElementById('btn-finish-title');
 const btnDismissRotate = document.getElementById('btn-dismiss-rotate');
 
+const circuitPillEl = document.getElementById('circuit-pill');
+const titleKickerEl = document.getElementById('title-kicker');
+const titleSubtitleEl = document.getElementById('title-subtitle');
+const btnTrackPrev = document.getElementById('btn-track-prev');
+const btnTrackNext = document.getElementById('btn-track-next');
+const trackCards = Array.from(document.querySelectorAll('.track-card'));
+const trackDots = Array.from(document.querySelectorAll('.track-dot'));
 const titleBestWrap = document.getElementById('title-best-wrap');
 const titleBestTime = document.getElementById('title-best-time');
 const finishTrophy = document.getElementById('finish-trophy');
@@ -182,11 +222,48 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.24;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+
+function createDayEnvTexture(renderer) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0.00, '#2a7ce0');
+  g.addColorStop(0.35, '#7cc6fc');
+  g.addColorStop(0.50, '#eef7ff');
+  g.addColorStop(0.56, '#c7dfed');
+  g.addColorStop(0.70, '#3a84a8');
+  g.addColorStop(1.00, '#2b4d38');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Warm Italian sun highlight for crisp specular car reflections
+  const sg = ctx.createRadialGradient(140, 62, 6, 140, 62, 85);
+  sg.addColorStop(0, 'rgba(255, 252, 224, 1.0)');
+  sg.addColorStop(0.4, 'rgba(255, 240, 185, 0.55)');
+  sg.addColorStop(1, 'rgba(255, 240, 185, 0.0)');
+  ctx.fillStyle = sg;
+  ctx.fillRect(40, 0, 200, 160);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envRT = pmrem.fromEquirectangular(tex);
+  tex.dispose();
+  pmrem.dispose();
+  return envRT.texture;
+}
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x071021);
 scene.fog = new THREE.FogExp2(0x091529, 0.0046);
-scene.environment = createNightEnvTexture(renderer);
+nightEnvTex = createNightEnvTexture(renderer);
+dayEnvTex = createDayEnvTexture(renderer);
+scene.environment = nightEnvTex;
 
 const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.3, 1400);
 
@@ -196,7 +273,17 @@ scene.add(hemiLight);
 
 const moonLight = new THREE.DirectionalLight(0x9bc4ff, 1.35);
 moonLight.position.set(-140, 110, -80);
+moonLight.castShadow = true;
+moonLight.shadow.mapSize.set(1024, 1024);
+moonLight.shadow.camera.near = 10;
+moonLight.shadow.camera.far = 260;
+moonLight.shadow.camera.left = -42;
+moonLight.shadow.camera.right = 42;
+moonLight.shadow.camera.top = 42;
+moonLight.shadow.camera.bottom = -42;
+moonLight.shadow.bias = -0.0006;
 scene.add(moonLight);
+scene.add(moonLight.target);
 
 // Dynamic warm streetlight that tracks the closest lamp to the player
 const dynamicLampLight = new THREE.PointLight(0xffb85c, 26, 42, 1.4);
@@ -233,7 +320,7 @@ function buildRain() {
 }
 
 function updateRain(dt, anchorPos) {
-  if (!rainSystem) return;
+  if (!rainSystem || !rainSystem.visible) return;
   rainSystem.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
   const count = rainPositions.length / 6;
   const fall = 36 * dt;
@@ -306,7 +393,7 @@ function showCallout(text) {
 }
 
 function loadBestTimeUI() {
-  const saved = Number(localStorage.getItem(BEST_TIME_KEY));
+  const saved = Number(localStorage.getItem(TRACK_META[activeTrackId].bestKey));
   if (Number.isFinite(saved) && saved > 0) {
     titleBestTime.textContent = formatTime(saved);
     titleBestWrap.classList.remove('hidden');
@@ -329,6 +416,109 @@ function startRace() {
   countdownOverlay.classList.remove('hidden');
   countdownText.textContent = '3';
 }
+
+
+function applyTrackTheme(id) {
+  const meta = TRACK_META[id] || TRACK_META.como;
+  activeTrackId = meta.id;
+  if (tracks.coast) tracks.coast.group.visible = (activeTrackId === 'coast');
+  if (tracks.como)  tracks.como.group.visible  = (activeTrackId === 'como');
+  track = tracks[activeTrackId];
+
+  if (meta.isDay) {
+    scene.background = daySkyTex || new THREE.Color(0x6bb8f5);
+    scene.fog = new THREE.FogExp2(0xb8dcf5, 0.00072);
+    scene.environment = dayEnvTex;
+    scene.backgroundIntensity = 1.08;
+    scene.environmentIntensity = 1.0;
+    renderer.toneMappingExposure = 1.04;
+    hemiLight.color.setHex(0x9bd4ff);
+    hemiLight.groundColor.setHex(0x526b44);
+    hemiLight.intensity = 1.15;
+    moonLight.color.setHex(0xfff0cc);
+    moonLight.intensity = 2.45;
+    moonLight.castShadow = !qualityDegraded;
+    dynamicLampLight.intensity = 0;
+    chaseFillLight.color.setHex(0xfff5e0);
+    chaseFillLight.intensity = 2.2;
+    if (rainSystem) rainSystem.visible = false;
+  } else {
+    scene.background = nightSkyTex || new THREE.Color(0x071021);
+    scene.fog = new THREE.FogExp2(0x091529, 0.0042);
+    scene.environment = nightEnvTex;
+    scene.backgroundIntensity = 0.14;
+    scene.environmentIntensity = 0.42;
+    renderer.toneMappingExposure = 1.15;
+    hemiLight.color.setHex(0x6b95dc);
+    hemiLight.groundColor.setHex(0x161c2a);
+    hemiLight.intensity = 1.25;
+    moonLight.color.setHex(0x9bc4ff);
+    moonLight.intensity = 1.35;
+    moonLight.castShadow = false;
+    dynamicLampLight.intensity = 26;
+    chaseFillLight.color.setHex(0xffe6bd);
+    chaseFillLight.intensity = 9.0;
+    if (rainSystem) rainSystem.visible = true;
+  }
+  for (const r of racers) {
+    if (r.setDayMode) r.setDayMode(meta.isDay);
+  }
+
+  // Update title UI
+  if (circuitPillEl) circuitPillEl.textContent = meta.pill;
+  if (titleKickerEl) titleKickerEl.textContent = meta.kicker;
+  if (titleSubtitleEl) titleSubtitleEl.textContent = meta.subtitle;
+  titleScreen.classList.toggle('theme-day', meta.isDay);
+  document.querySelectorAll('.track-card').forEach((c) => c.classList.toggle('active', c.dataset.track === activeTrackId));
+  document.querySelectorAll('.track-dot').forEach((d) => d.classList.toggle('active', d.dataset.track === activeTrackId));
+
+  // Refresh per-track best time display
+  try {
+    const best = parseFloat(localStorage.getItem(meta.bestKey));
+    if (Number.isFinite(best) && best > 0) {
+      titleBestTime.textContent = formatTime(best);
+      titleBestWrap.classList.remove('hidden');
+    } else {
+      titleBestWrap.classList.add('hidden');
+    }
+  } catch {}
+
+  if (racers.length > 0 && track) {
+    resetGrid();
+    camInitialized = false;
+  }
+}
+
+function cycleTrack(delta) {
+  const idx = TRACK_ORDER.indexOf(activeTrackId);
+  const next = TRACK_ORDER[(idx + delta + TRACK_ORDER.length) % TRACK_ORDER.length];
+  applyTrackTheme(next);
+}
+
+// Click & swipe handlers for track select on the title screen
+if (btnTrackPrev) btnTrackPrev.addEventListener('click', (e) => { e.stopPropagation(); cycleTrack(-1); });
+if (btnTrackNext) btnTrackNext.addEventListener('click', (e) => { e.stopPropagation(); cycleTrack(1); });
+trackCards.forEach((card) => {
+  card.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (card.dataset.track) applyTrackTheme(card.dataset.track);
+  });
+});
+let titleSwipeStartX = null, titleSwipeStartY = null;
+titleScreen.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('button')) return;
+  titleSwipeStartX = e.clientX;
+  titleSwipeStartY = e.clientY;
+});
+titleScreen.addEventListener('pointerup', (e) => {
+  if (titleSwipeStartX === null) return;
+  const dx = e.clientX - titleSwipeStartX;
+  const dy = e.clientY - titleSwipeStartY;
+  titleSwipeStartX = null; titleSwipeStartY = null;
+  if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+    cycleTrack(dx < 0 ? 1 : -1);
+  }
+});
 
 function returnToTitle() {
   gameState = 'TITLE';
@@ -367,12 +557,12 @@ function finishRace() {
   const rank = standings.findIndex((r) => r.isPlayer) + 1;
 
   // Save best time
-  const prevBest = Number(localStorage.getItem(BEST_TIME_KEY));
+  const prevBest = Number(localStorage.getItem(TRACK_META[activeTrackId].bestKey));
   let bestRec = player.finishTime;
   if (Number.isFinite(prevBest) && prevBest > 0 && prevBest < bestRec) {
     bestRec = prevBest;
   } else {
-    localStorage.setItem(BEST_TIME_KEY, String(player.finishTime));
+    localStorage.setItem(TRACK_META[activeTrackId].bestKey, String(player.finishTime));
   }
 
   finishTrophy.textContent = rank === 1 ? '🏆' : rank <= 3 ? '🥈' : '🏁';
@@ -880,7 +1070,29 @@ function updateCamera(dt, time) {
   const carPos = new THREE.Vector3(player.x, player.y, player.z);
 
   let desiredPos, desiredLook;
-  if (gameState === 'TITLE') {
+  if (closeCarMode) {
+    const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+    const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+    desiredPos = carPos.clone()
+      .addScaledVector(fwd, -3.15)
+      .addScaledVector(right, 0.85)
+      .add(new THREE.Vector3(0, 1.32, 0));
+    desiredLook = carPos.clone()
+      .addScaledVector(fwd, 0.35)
+      .add(new THREE.Vector3(0, 0.68, 0));
+    camYaw = player.yaw;
+  } else if (wideScenicMode) {
+    const f = track.sampleAtS(player.s + 30);
+    desiredPos = f.pos.clone()
+      .addScaledVector(f.tangent, -32)
+      .addScaledVector(f.right, -28)
+      .add(new THREE.Vector3(0, 15.0, 0));
+    desiredLook = f.pos.clone()
+      .addScaledVector(f.tangent, 48)
+      .addScaledVector(f.right, 8)
+      .add(new THREE.Vector3(0, 6.5, 0));
+    camYaw = player.yaw;
+  } else if (gameState === 'TITLE') {
     const f = track.sampleAtS(player.s);
     // Cinematic low 3/4 rear chase sweep matching the reference shot!
     const sway = Math.sin(time * 0.45) * 1.45;
@@ -936,6 +1148,12 @@ function updateCamera(dt, time) {
     camera.updateProjectionMatrix();
   }
 
+  // Keep directional sun shadow camera tracking player for crisp car & balustrade shadows
+  if (TRACK_META[activeTrackId].isDay) {
+    moonLight.position.set(carPos.x + 55, carPos.y + 82, carPos.z + 38);
+    moonLight.target.position.copy(carPos);
+    moonLight.target.updateMatrixWorld();
+  }
   // Move chase fill light & dynamic streetlamp light near the player
   chaseFillLight.position.set(carPos.x + Math.sin(player.yaw) * 3.2, carPos.y + 3.6, carPos.z + Math.cos(player.yaw) * 3.2); //.add(new THREE.Vector3(0, 3.6, 0));
 
@@ -1231,8 +1449,18 @@ window.addEventListener('orientationchange', handleResize);
 
 // ===== BOOTSTRAP & MAIN LOOP =====
 async function init() {
-  await loadCarAssets();
-  track = new CoastalTrack(scene);
+  const [, comoProps, dayHdri, nightHdri] = await Promise.all([
+    loadCarAssets(),
+    loadComoProps(),
+    loadHdriEnv(renderer, './assets/hdri/como_day.hdr?v=6').catch(() => null),
+    loadHdriEnv(renderer, './assets/hdri/coast_night.hdr?v=6').catch(() => null),
+  ]);
+  if (dayHdri) { dayEnvTex = dayHdri.envMap; daySkyTex = dayHdri.skyTex; }
+  if (nightHdri) { nightEnvTex = nightHdri.envMap; nightSkyTex = nightHdri.skyTex; }
+  tracks.coast = new CoastalTrack(scene);
+  tracks.como = new LakeComoTrack(comoProps);
+  scene.add(tracks.como.group);
+  track = tracks.como;
   buildRain();
   buildSparks();
 
@@ -1243,6 +1471,7 @@ async function init() {
   });
   player = racers[0];
 
+  applyTrackTheme('como');
   returnToTitle();
   syncMuteButtons();
   syncTiltButtons();
@@ -1253,7 +1482,11 @@ async function init() {
   window.__MIDNIGHT_MICE__ = {
     getTiltState: () => ({ tiltEnabled, tiltSteer, tiltTarget, tiltRaw, tiltBase, angle: currentScreenAngle(), playerSteer: player.steer, playerYaw: player.yaw, playerX: player.x, playerZ: player.z }),
     recenterTilt: () => recenterTilt(),
-    stepPhysics: (dt = 0.05, n = 1) => { for (let i = 0; i < n; i++) { updatePhysics(dt); updateHUD(dt); } },
+    selectTrack: (id) => applyTrackTheme(id),
+    setWideScenic: (on) => { wideScenicMode = !!on; camInitialized = false; },
+    setCloseCarShot: (on) => { closeCarMode = !!on; camInitialized = false; },
+    getTrackId: () => activeTrackId,
+    stepPhysics: (dt = 0.05, n = 1) => { for (let i = 0; i < n; i++) { updatePhysics(dt); track.update(raceTime); for (const r of racers) r.updateVisuals(dt, raceTime, track); updateCamera(dt, raceTime); updateHUD(dt); } },
     getState: () => ({
       gameState,
       fps: Math.round(currentFps),
@@ -1318,7 +1551,6 @@ async function init() {
       return d; // negative = track bends right
     },
     autopilotSteer: () => {
-      // Test-only driver: aim at a point ahead on the centerline (NOT used by the game)
       const look = 14 + player.speed * 0.45;
       const tgt = track.sampleAtS(player.s + look);
       const dx = tgt.pos.x - player.x, dz = tgt.pos.z - player.z;
@@ -1329,9 +1561,7 @@ async function init() {
       return Math.max(-1, Math.min(1, -d * 2.2));
     },
     skipCountdown: () => {
-      if (gameState === 'COUNTDOWN') {
-        countdownTimer = 0.01;
-      }
+      if (gameState === 'COUNTDOWN') countdownTimer = 0.01;
     },
     triggerFinishForTest: () => {
       if (gameState === 'RACING') {
@@ -1356,6 +1586,16 @@ async function init() {
       currentFps = frameCount / fpsAcc;
       frameCount = 0;
       fpsAcc = 0;
+      if (!qualityDegraded && gameState === 'RACING' && currentFps > 12 && currentFps < 45) {
+        lowFpsStreak += 0.5;
+        if (lowFpsStreak >= 2.5) {
+          qualityDegraded = true;
+          renderer.setPixelRatio(1);
+          moonLight.castShadow = false;
+        }
+      } else {
+        lowFpsStreak = 0;
+      }
     }
 
     if (gameState !== 'PAUSED') {
@@ -1376,5 +1616,5 @@ async function init() {
 }
 
 init().catch((err) => {
-  console.error('Failed to initialize Midnight Mice:', err);
+  console.error('Failed to initialize Squeaky Roadster:', err);
 });

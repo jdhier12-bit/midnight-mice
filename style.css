@@ -754,3 +754,120 @@ html, body {
   box-shadow: 0 0 8px rgba(240, 184, 87, 0.85);
   transform: translate(-50%, -50%);
 }
+
+/* ===== TRACK SELECT CAROUSEL & DAYTIME THEME ===== */
+#title-screen {
+  pointer-events: auto;
+}
+#title-screen.theme-day {
+  background: linear-gradient(
+    90deg,
+    rgba(10, 26, 48, 0.62) 0%,
+    rgba(10, 26, 48, 0.28) 46%,
+    rgba(10, 26, 48, 0.05) 75%,
+    rgba(10, 26, 48, 0.22) 100%
+  );
+}
+#title-screen.theme-day .circuit-pill {
+  background: rgba(14, 34, 58, 0.72);
+  border-color: rgba(255, 226, 152, 0.55);
+}
+#title-screen.theme-day .game-subtitle {
+  color: rgba(255, 253, 246, 0.94);
+  text-shadow: 0 2px 10px rgba(8, 22, 40, 0.85);
+}
+#title-screen.theme-day .title-controls-hint {
+  background: rgba(10, 24, 44, 0.56);
+  padding: 5px 14px;
+  border-radius: 999px;
+  align-self: center;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.track-carousel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 12px;
+  pointer-events: auto;
+}
+.track-nav-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(10, 18, 34, 0.68);
+  color: var(--gold-bright);
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.track-nav-btn:active { transform: scale(0.92); }
+
+.track-cards {
+  display: flex;
+  gap: 8px;
+}
+.track-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(10, 18, 34, 0.64);
+  color: rgba(247, 244, 236, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.track-card:active { transform: scale(0.96); }
+.track-card.active {
+  border-color: var(--gold);
+  background: linear-gradient(135deg, rgba(240, 184, 87, 0.30), rgba(14, 28, 52, 0.82));
+  color: #fffdf6;
+  box-shadow: 0 4px 16px rgba(240, 184, 87, 0.24);
+}
+.track-card-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--gold-bright);
+  opacity: 0.92;
+}
+.track-card-name {
+  font-size: clamp(12px, 1.5vw, 15px);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.title-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.track-dots {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.track-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.32);
+  transition: width 0.18s ease, background 0.18s ease;
+}
+.track-dot.active {
+  width: 18px;
+  border-radius: 999px;
+  background: var(--gold);
+}
