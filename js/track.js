@@ -1,7 +1,7 @@
 
 import * as THREE from 'three';
 import { Water } from 'three/addons/objects/Water.js';
-import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createVolumetricCardGeometry, fbmRidge } from './pbr.js?v=7';
+import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createVolumetricCardGeometry, fbmRidge } from './pbr.js?v=8';
 
 export const ROAD_WIDTH = 16.5;
 export const HALF_ROAD = ROAD_WIDTH * 0.5;
@@ -602,7 +602,8 @@ export class CoastalTrack {
     mGeo.setAttribute('color', new THREE.Float32BufferAttribute(mCol, 3));
     mGeo.setIndex(mIdx);
     mGeo.computeVertexNormals();
-    this.group.add(new THREE.Mesh(mGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+    this.farMountains = [new THREE.Mesh(mGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))];
+    this.group.add(this.farMountains[0]);
 
     // Twinkling coastal bay town lights across the dark water!
     const lightCount = 460;
@@ -647,6 +648,7 @@ export class CoastalTrack {
     });
     this.bayLights = new THREE.Points(ptGeo, ptMat);
     this.group.add(this.bayLights);
+    this.farMountains.push(this.bayLights);
   }
 
   _buildStartGantry() {

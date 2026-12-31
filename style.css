@@ -871,3 +871,98 @@ html, body {
   border-radius: 999px;
   background: var(--gold);
 }
+
+/* Painted Lake Como title art; Midnight Coast retains the live 3D scene. */
+#title-screen {
+  isolation: isolate;
+}
+
+#title-screen.theme-day {
+  background: linear-gradient(180deg, rgba(6, 11, 22, 0.58) 0%, rgba(6, 11, 22, 0.14) 45%, rgba(6, 11, 22, 0.68) 100%);
+}
+
+#title-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.65s ease;
+}
+
+#title-art.visible {
+  opacity: 1;
+}
+
+#title-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 72% center;
+  pointer-events: none;
+  user-select: none;
+}
+
+#title-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(7, 22, 43, 0.78) 0%, rgba(7, 22, 43, 0.57) 30%, rgba(7, 22, 43, 0.12) 55%, rgba(7, 22, 43, 0) 72%),
+    linear-gradient(0deg, rgba(7, 18, 35, 0.42) 0%, rgba(7, 18, 35, 0) 25%);
+}
+
+#title-screen.theme-day .game-title,
+#title-screen.theme-day .title-kicker {
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.75)) drop-shadow(0 4px 14px rgba(0, 0, 0, 0.6));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #title-art {
+    transition: none;
+  }
+}
+
+/* Keep title controls on the open left side of the selected artwork. */
+.game-subtitle {
+  max-width: min(440px, 34vw);
+}
+#title-screen .track-carousel,
+#title-screen .track-cards {
+  gap: 5px;
+}
+#title-screen .track-card {
+  padding: 7px 9px;
+}
+#title-screen .track-nav-btn {
+  width: 26px;
+  height: 28px;
+  flex: 0 0 26px;
+}
+@media (max-height: 500px) {
+  #title-screen .title-hero { margin-left: 0; }
+  #title-screen .game-title { font-size: 43px; }
+  #title-screen .game-subtitle { font-size: 12px; max-width: 290px; }
+  #title-screen .track-card-name { font-size: 12px; }
+}
+
+/* On tablet screens, move the painted-title menu up into the open scenery. */
+@media (min-height: 501px) and (max-aspect-ratio: 3/2) {
+  #title-art img {
+    object-position: 62% center;
+  }
+  #title-screen.theme-day .title-hero {
+    transform: translateY(max(-17vh, -150px));
+  }
+  #title-screen .title-hero {
+    transition: transform 0.65s ease;
+  }
+}
+@media (min-height: 501px) and (max-aspect-ratio: 3/2) and (prefers-reduced-motion: reduce) {
+  #title-screen .title-hero {
+    transition: none;
+  }
+}

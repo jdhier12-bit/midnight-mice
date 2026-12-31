@@ -16,18 +16,18 @@ function loadTex(url, { srgb = false, repeat = [1, 1], anisotropy = 8 } = {}) {
 
 export function loadPbrSet(prefix, repeat = [1, 1]) {
   return {
-    map: loadTex(`./assets/pbr/${prefix}_diff.jpg?v=7`, { srgb: true, repeat }),
-    normalMap: loadTex(`./assets/pbr/${prefix}_nor.jpg?v=7`, { srgb: false, repeat }),
-    roughnessMap: loadTex(`./assets/pbr/${prefix}_rough.jpg?v=7`, { srgb: false, repeat }),
+    map: loadTex(`./assets/pbr/${prefix}_diff.jpg?v=8`, { srgb: true, repeat }),
+    normalMap: loadTex(`./assets/pbr/${prefix}_nor.jpg?v=8`, { srgb: false, repeat }),
+    roughnessMap: loadTex(`./assets/pbr/${prefix}_rough.jpg?v=8`, { srgb: false, repeat }),
   };
 }
 
 export function loadWaterNormals() {
-  return loadTex('./assets/pbr/waternormals.jpg?v=7', { srgb: false, repeat: [1, 1], anisotropy: 4 });
+  return loadTex('./assets/pbr/waternormals.jpg?v=8', { srgb: false, repeat: [1, 1], anisotropy: 4 });
 }
 
 export function loadFoliageCard(name) {
-  const t = texLoader.load(`./assets/pbr/${name}.png?v=7`);
+  const t = texLoader.load(`./assets/pbr/${name}.png?v=8`);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
@@ -93,7 +93,7 @@ export function createRoadDiffuseWithLines(isNight = false) {
     ctx.fillRect(0, 0, 1024, 1024);
     drawLines();
   };
-  img.src = './assets/pbr/asphalt_diff.jpg?v=7';
+  img.src = './assets/pbr/asphalt_diff.jpg?v=8';
   return tex;
 }
 

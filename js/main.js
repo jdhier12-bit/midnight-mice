@@ -1,10 +1,11 @@
 
 import * as THREE from 'three';
-import { CoastalTrack, HALF_ROAD } from './track.js?v=7';
-import { LakeComoTrack, loadComoProps } from './como_track.js?v=7';
-import { loadHdriEnv } from './pbr.js?v=7';
-import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=7';
-import { SoundEngine } from './audio.js?v=7';
+import { CoastalTrack, HALF_ROAD } from './track.js?v=8';
+import { LakeComoTrack, loadComoProps } from './como_track.js?v=8';
+import { loadPaintedBackdrop, updatePaintedBackdrop, blendWaterWithBackdrop, backdropDirection } from './backdrop.js?v=8';
+import { loadHdriEnv } from './pbr.js?v=8';
+import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=8';
+import { SoundEngine } from './audio.js?v=8';
 
 const TOTAL_LAPS = 3;
 const LANE_LIMIT = HALF_ROAD - 1.35;
@@ -35,6 +36,7 @@ let nightEnvTex = null;
 let dayEnvTex = null;
 let nightSkyTex = null;
 let daySkyTex = null;
+const paintedBackdrops = {};
 let wideScenicMode = false;
 let closeCarMode = false;
 let lowFpsStreak = 0;
@@ -285,6 +287,12 @@ moonLight.shadow.bias = -0.0006;
 scene.add(moonLight);
 scene.add(moonLight.target);
 
+// Bright high midday sun for Lake Como; moon aligned with the painted night sky.
+const daySunDirection = new THREE.Vector3(-0.45, 0.82, -0.35).normalize();
+const nightMoonDirection = backdropDirection('coast', (0.755 * 1280) / 980, 0.226);
+nightMoonDirection.y = Math.max(nightMoonDirection.y, 0.55);
+nightMoonDirection.normalize();
+
 // Dynamic warm streetlight that tracks the closest lamp to the player
 const dynamicLampLight = new THREE.PointLight(0xffb85c, 26, 42, 1.4);
 scene.add(dynamicLampLight);
@@ -424,36 +432,39 @@ function applyTrackTheme(id) {
   if (tracks.coast) tracks.coast.group.visible = (activeTrackId === 'coast');
   if (tracks.como)  tracks.como.group.visible  = (activeTrackId === 'como');
   track = tracks[activeTrackId];
+  for (const key of Object.keys(paintedBackdrops)) {
+    if (paintedBackdrops[key]) paintedBackdrops[key].mesh.visible = (key === activeTrackId);
+  }
 
   if (meta.isDay) {
-    scene.background = daySkyTex || new THREE.Color(0x6bb8f5);
-    scene.fog = new THREE.FogExp2(0xb8dcf5, 0.00072);
+    scene.background = paintedBackdrops.como ? new THREE.Color(0x9fc8e8) : (daySkyTex || new THREE.Color(0x6bb8f5));
+    scene.fog = new THREE.FogExp2(0x9ebfdc, 0.00065);
     scene.environment = dayEnvTex;
     scene.backgroundIntensity = 1.08;
     scene.environmentIntensity = 1.0;
     renderer.toneMappingExposure = 1.04;
-    hemiLight.color.setHex(0x9bd4ff);
-    hemiLight.groundColor.setHex(0x526b44);
-    hemiLight.intensity = 1.15;
-    moonLight.color.setHex(0xfff0cc);
-    moonLight.intensity = 2.45;
+    hemiLight.color.setHex(0x86c5ff);
+    hemiLight.groundColor.setHex(0x596e43);
+    hemiLight.intensity = 1.25;
+    moonLight.color.setHex(0xfff6e8);
+    moonLight.intensity = 2.65;
     moonLight.castShadow = !qualityDegraded;
     dynamicLampLight.intensity = 0;
     chaseFillLight.color.setHex(0xfff5e0);
     chaseFillLight.intensity = 2.2;
     if (rainSystem) rainSystem.visible = false;
   } else {
-    scene.background = nightSkyTex || new THREE.Color(0x071021);
-    scene.fog = new THREE.FogExp2(0x091529, 0.0042);
+    scene.background = paintedBackdrops.coast ? new THREE.Color(0x30385f) : (nightSkyTex || new THREE.Color(0x071021));
+    scene.fog = new THREE.FogExp2(0x242b50, 0.0018);
     scene.environment = nightEnvTex;
     scene.backgroundIntensity = 0.14;
     scene.environmentIntensity = 0.42;
     renderer.toneMappingExposure = 1.15;
-    hemiLight.color.setHex(0x6b95dc);
-    hemiLight.groundColor.setHex(0x161c2a);
-    hemiLight.intensity = 1.25;
-    moonLight.color.setHex(0x9bc4ff);
-    moonLight.intensity = 1.35;
+    hemiLight.color.setHex(0x8586e0);
+    hemiLight.groundColor.setHex(0x201a35);
+    hemiLight.intensity = 1.30;
+    moonLight.color.setHex(0xb7b5ff);
+    moonLight.intensity = 1.55;
     moonLight.castShadow = false;
     dynamicLampLight.intensity = 26;
     chaseFillLight.color.setHex(0xffe6bd);
@@ -469,6 +480,7 @@ function applyTrackTheme(id) {
   if (titleKickerEl) titleKickerEl.textContent = meta.kicker;
   if (titleSubtitleEl) titleSubtitleEl.textContent = meta.subtitle;
   titleScreen.classList.toggle('theme-day', meta.isDay);
+  document.getElementById('title-art').classList.toggle('visible', activeTrackId === 'como');
   document.querySelectorAll('.track-card').forEach((c) => c.classList.toggle('active', c.dataset.track === activeTrackId));
   document.querySelectorAll('.track-dot').forEach((d) => d.classList.toggle('active', d.dataset.track === activeTrackId));
 
@@ -1149,8 +1161,9 @@ function updateCamera(dt, time) {
   }
 
   // Keep directional sun shadow camera tracking player for crisp car & balustrade shadows
-  if (TRACK_META[activeTrackId].isDay) {
-    moonLight.position.set(carPos.x + 55, carPos.y + 82, carPos.z + 38);
+  {
+    const lightDir = TRACK_META[activeTrackId].isDay ? daySunDirection : nightMoonDirection;
+    moonLight.position.copy(carPos).addScaledVector(lightDir, 160);
     moonLight.target.position.copy(carPos);
     moonLight.target.updateMatrixWorld();
   }
@@ -1449,16 +1462,38 @@ window.addEventListener('orientationchange', handleResize);
 
 // ===== BOOTSTRAP & MAIN LOOP =====
 async function init() {
-  const [, comoProps, dayHdri, nightHdri] = await Promise.all([
+  const [, comoProps, dayHdri, nightHdri, comoBackdrop, coastBackdrop] = await Promise.all([
     loadCarAssets(),
     loadComoProps(),
-    loadHdriEnv(renderer, './assets/hdri/como_day.hdr?v=7').catch(() => null),
-    loadHdriEnv(renderer, './assets/hdri/coast_night.hdr?v=7').catch(() => null),
+    loadHdriEnv(renderer, './assets/hdri/como_day.hdr?v=8').catch(() => null),
+    loadHdriEnv(renderer, './assets/hdri/coast_night.hdr?v=8').catch(() => null),
+    loadPaintedBackdrop('como').catch((err) => { console.error(err); return null; }),
+    loadPaintedBackdrop('coast').catch((err) => { console.error(err); return null; }),
   ]);
   if (dayHdri) { dayEnvTex = dayHdri.envMap; daySkyTex = dayHdri.skyTex; }
   if (nightHdri) { nightEnvTex = nightHdri.envMap; nightSkyTex = nightHdri.skyTex; }
   tracks.coast = new CoastalTrack(scene);
   tracks.como = new LakeComoTrack(comoProps);
+  paintedBackdrops.como = comoBackdrop;
+  paintedBackdrops.coast = coastBackdrop;
+  for (const id of ['como', 'coast']) {
+    const t = tracks[id];
+    const b = paintedBackdrops[id];
+    const water = t.water || t.ocean;
+    water.material.uniforms.sunDirection.value.copy(id === 'como' ? daySunDirection : nightMoonDirection);
+    if (id === 'como') {
+      water.material.uniforms.waterColor.value.setHex(0x07558f);
+      water.material.uniforms.sunColor.value.setHex(0xfff8ec);
+    } else {
+      water.material.uniforms.waterColor.value.setHex(0x0b1438);
+      water.material.uniforms.sunColor.value.setHex(0xb0adff);
+    }
+    if (b) {
+      scene.add(b.mesh);
+      for (const m of t.farMountains) m.visible = false;
+      blendWaterWithBackdrop(water, b);
+    }
+  }
   scene.add(tracks.como.group);
   track = tracks.como;
   buildRain();
@@ -1610,6 +1645,8 @@ async function init() {
       updateHUD(dt);
     }
 
+    camera.updateMatrixWorld();
+    updatePaintedBackdrop(paintedBackdrops[activeTrackId], camera);
     renderer.render(scene, camera);
   }
   requestAnimationFrame(animate);
