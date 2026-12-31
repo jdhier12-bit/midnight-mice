@@ -2,8 +2,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Water } from 'three/addons/objects/Water.js';
-import { ROAD_WIDTH, HALF_ROAD, RAIL_OFFSET } from './track.js?v=6';
-import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createCrossedCardGeometry } from './pbr.js?v=6';
+import { ROAD_WIDTH, HALF_ROAD, RAIL_OFFSET } from './track.js?v=7';
+import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createVolumetricCardGeometry, fbmRidge, noise2D } from './pbr.js?v=7';
 
 function buildInstancedFromNode(templateNode, matrices, castShadow = false, receiveShadow = false) {
   const group = new THREE.Group();
@@ -40,9 +40,8 @@ let cachedComoProps = null;
 export async function loadComoProps() {
   if (cachedComoProps) return cachedComoProps;
   const loader = new GLTFLoader();
-  const gltf = await loader.loadAsync('./assets/como_props.glb?v=6');
+  const gltf = await loader.loadAsync('./assets/como_props.glb?v=7');
 
-  // Inject real Poly Haven CC0 PBR normal & roughness detail onto villa plaster, terracotta roofs, and warm stone!
   const plasterPbr = loadPbrSet('plaster', [1.5, 1.5]);
   const roofPbr    = loadPbrSet('roof_tiles', [1.8, 1.8]);
   const stonePbr   = loadPbrSet('stone_wall', [1.4, 1.4]);
@@ -95,8 +94,6 @@ export class LakeComoTrack {
     this.boats = [];
     this.water = null;
 
-    // Winding Lake Como circuit: clockwise loop so LEFT is sparkling Lake Como
-    // and RIGHT is the lush green terraced hillside with pastel Italian villas & cypresses!
     const rawPts = [
       new THREE.Vector3(-215, 1.5,  145),
       new THREE.Vector3(-228, 1.8,   10),
@@ -131,7 +128,7 @@ export class LakeComoTrack {
     this._buildWallsAndBalustrade();
     this._buildHillsAndMountains();
     this._buildLakeAndBoats();
-    this._buildVillasAndTrees();
+    this._buildVillagesAndTrees();
     this._buildStartArch();
   }
 
@@ -191,6 +188,17 @@ export class LakeComoTrack {
     return { s, lane, y: pos.y, pos, tangent, right, normal };
   }
 
+  // Exact analytical hillside height at (u, distFromRoadEdge) so villas, terraces, and trees NEVER float!
+  _hillElevationAt(u, distFromRail) {
+    const f = this.sampleAtS(u * this.length);
+    const p = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + distFromRail);
+    const t = Math.max(0, distFromRail);
+    const baseSlope = 1.35 + t * 0.30 + Math.pow(t / 55, 1.55) * 14.0;
+    const n1 = (fbmRidge(p.x * 0.014, p.z * 0.014, 3) - 0.35) * Math.min(1.0, t / 18) * 10.5;
+    const n2 = (noise2D(p.x * 0.045, p.z * 0.045) - 0.5) * Math.min(1.0, t / 10) * 2.4;
+    return f.pos.y + baseSlope + n1 + n2;
+  }
+
   _buildRoadAndPromenade() {
     const segs = 420;
     const positions = [], uvs = [], indices = [];
@@ -226,7 +234,6 @@ export class LakeComoTrack {
     roadMesh.receiveShadow = true;
     this.group.add(roadMesh);
 
-    // Textured stone lakeside promenade & seawall skirt
     const pPos = [], pUv = [], pIdx = [];
     for (let i = 0; i <= segs; i++) {
       const u = (i % segs) / segs;
@@ -341,43 +348,52 @@ export class LakeComoTrack {
   }
 
   _buildHillsAndMountains() {
-    // 1. Realistic PBR-textured, organically displaced lush green Italian hillside on RIGHT side
-    const segs = 180;
-    const positions = [], uvs = [], indices = [];
+    // 1. Richly varied Mediterranean terraced hillside on RIGHT side (rock outcrops, dirt paths, deep forest, sunlit meadow)
+    const segs = 200;
+    const dists = [0.35, 0.8, 10, 22, 42, 72, 118];
+    const cols = dists.length;
+    const positions = [], uvs = [], colors = [], indices = [];
+
+    const cDirt   = new THREE.Color(0x9a8c6c);
+    const cRock   = new THREE.Color(0x7d7a72);
+    const cMeadow = new THREE.Color(0x7e9962);
+    const cForest = new THREE.Color(0x466640);
 
     for (let i = 0; i <= segs; i++) {
       const u = (i % segs) / segs;
       const f = this.sampleAtS(u * this.length);
-      const pSkirt = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + 0.35);
-      const p0 = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + 0.8);
-      const p1 = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + 18);
-      const p2 = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + 52);
-      const p3 = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + 112);
+      for (let j = 0; j < cols; j++) {
+        const d = dists[j];
+        const pt = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + d);
+        const y = j === 0 ? -8.5 : this._hillElevationAt(u, d);
+        positions.push(pt.x, y, pt.z);
+        // World-space UVs prevent any texture stretching!
+        uvs.push(pt.x / 18, pt.z / 18);
 
-      // Multi-octave natural alpine terrain undulation (NOT smooth lumps)
-      const h1 = 6.2 + Math.sin(u * Math.PI * 8) * 2.4 + Math.cos(u * Math.PI * 18) * 1.3 + Math.sin(u * Math.PI * 34) * 0.6;
-      const h2 = 22  + Math.sin(u * Math.PI * 6 + 0.8) * 8.5 + Math.cos(u * Math.PI * 14) * 4.0 + Math.sin(u * Math.PI * 28) * 1.8;
-      const h3 = 54  + Math.sin(u * Math.PI * 4 + 1.5) * 16 + Math.cos(u * Math.PI * 10) * 7.5 + Math.sin(u * Math.PI * 22) * 3.5;
-
-      positions.push(
-        pSkirt.x, -8.5,       pSkirt.z,
-        p0.x,     p0.y + 1.4, p0.z,
-        p1.x,     p1.y + h1,  p1.z,
-        p2.x,     p2.y + h2,  p2.z,
-        p3.x,     p3.y + h3,  p3.z
-      );
-      const v = (i / segs) * 44;
-      uvs.push(0, v, 0.8, v, 3.0, v, 7.5, v, 14.0, v);
+        // Organic biome color blending: warm dirt/stone path band near terrace, meadow mid, rocky outcrops & deep forest higher
+        const patch = noise2D(pt.x * 0.032, pt.z * 0.032);
+        const rockPatch = fbmRidge(pt.x * 0.025 + 4.1, pt.z * 0.025 - 2.3, 3);
+        const col = new THREE.Color().copy(cMeadow);
+        if (j === 2 && patch > 0.48) {
+          col.lerp(cDirt, 0.55); // Sun-baked Italian hillside footpath / terrace dirt
+        } else if (rockPatch > 0.58 && j >= 3) {
+          col.lerp(cRock, (rockPatch - 0.58) * 1.9); // Exposed limestone outcrops on steeper slopes
+        } else if (j >= 4) {
+          col.lerp(cForest, Math.min(1, (j - 3) * 0.34 + patch * 0.25));
+        }
+        colors.push(col.r, col.g, col.b);
+      }
       if (i < segs) {
-        const b = i * 5;
-        for (let k = 0; k < 4; k++) {
-          indices.push(b + k, b + k + 1, b + k + 5, b + k + 1, b + k + 6, b + k + 5);
+        const b = i * cols;
+        for (let k = 0; k < cols - 1; k++) {
+          indices.push(b + k, b + k + 1, b + k + cols, b + k + 1, b + k + cols + 1, b + k + cols);
         }
       }
     }
     const hillGeo = new THREE.BufferGeometry();
     hillGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     hillGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    hillGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     hillGeo.setIndex(indices);
     hillGeo.computeVertexNormals();
 
@@ -385,9 +401,9 @@ export class LakeComoTrack {
     const hillMat = new THREE.MeshStandardMaterial({
       map: grassPbr.map,
       normalMap: grassPbr.normalMap,
-      normalScale: new THREE.Vector2(1.1, 1.1),
+      normalScale: new THREE.Vector2(1.2, 1.2),
       roughnessMap: grassPbr.roughnessMap,
-      color: 0xa0b88a,
+      vertexColors: true,
       roughness: 0.92,
       side: THREE.DoubleSide,
     });
@@ -395,92 +411,114 @@ export class LakeComoTrack {
     hillMesh.receiveShadow = true;
     this.group.add(hillMesh);
 
-    // Interior wooded peninsula hill (displaced textured geometry)
-    const centerGeo = new THREE.PlaneGeometry(360, 360, 28, 28);
+    // Interior wooded peninsula hill
+    const centerGeo = new THREE.PlaneGeometry(360, 360, 32, 32);
     centerGeo.rotateX(-Math.PI * 0.5);
     const cPos = centerGeo.attributes.position;
     for (let i = 0; i < cPos.count; i++) {
       const x = cPos.getX(i), z = cPos.getZ(i);
       const r = Math.hypot(x, z) / 180;
-      const elev = Math.max(0, 1 - r * r) * 56 + Math.sin(x * 0.04) * Math.cos(z * 0.04) * 7 + Math.sin(x * 0.11 + z * 0.09) * 3;
+      const elev = Math.max(0, 1 - r * r) * 58 + fbmRidge(x * 0.015, z * 0.015, 3) * 18;
       cPos.setY(i, elev - 8.5);
     }
     centerGeo.computeVertexNormals();
-    const centerPbr = loadPbrSet('hill_grass', [10, 10]);
-    const centerMat = new THREE.MeshStandardMaterial({
-      map: centerPbr.map,
-      normalMap: centerPbr.normalMap,
-      color: 0x8ea87c,
-      roughness: 0.94,
-    });
-    this.group.add(new THREE.Mesh(centerGeo, centerMat));
+    const centerPbr = loadPbrSet('hill_grass', [12, 12]);
+    this.group.add(new THREE.Mesh(centerGeo, new THREE.MeshStandardMaterial({
+      map: centerPbr.map, normalMap: centerPbr.normalMap, color: 0x6c885c, roughness: 0.94,
+    })));
 
-    // 2. Dramatic sculpted PBR-textured Lake Como Alpine mountain range across the far shore!
-    const mSegs = 120;
-    const mPos = [], mUv = [], mCol = [], mIdx = [];
-    const cShore = new THREE.Color(0x3a6b44);
-    const cSlope = new THREE.Color(0x4b775c);
-    const cPeak  = new THREE.Color(0x88a4b8);
-    const cSnow  = new THREE.Color(0xe6eff6);
+    // 2. LAYERED REALISTIC ALPINE MOUNTAIN RIDGELINES (3 concentric ranges fading into atmospheric Italian blue!)
+    const rockPbr = loadPbrSet('cliff_rock', [1, 1]);
+    const buildRidgeLayer = ({ rInner, rOuter, maxH, seed, segsA, segsR, cLow, cMid, cRockCol, cPeakCol, hazeHex, hazeMix }) => {
+      const pos = [], uv = [], col = [], idx = [];
+      const hazeCol = new THREE.Color(hazeHex);
+      const tmp = new THREE.Color();
 
-    for (let i = 0; i <= mSegs; i++) {
-      const a = (i / mSegs) * Math.PI * 2;
-      const cosA = Math.cos(a), sinA = Math.sin(a);
-      const ridge =
-        Math.abs(Math.sin(a * 5 + 0.4)) * 66 +
-        Math.abs(Math.sin(a * 11 + 1.7)) * 38 +
-        Math.abs(Math.cos(a * 23 + 0.9)) * 20 +
-        Math.abs(Math.sin(a * 37 + 0.2)) * 9 +
-        42;
-      const rShore = 650 + Math.sin(a * 6) * 35;
-      const rMid   = 760 + Math.cos(a * 5) * 40;
-      const rPeak  = 870 + Math.sin(a * 4) * 35;
-      const rBack  = 980;
+      for (let i = 0; i <= segsA; i++) {
+        const a = (i / segsA) * Math.PI * 2;
+        const cosA = Math.cos(a), sinA = Math.sin(a);
+        for (let j = 0; j <= segsR; j++) {
+          const rf = j / segsR;
+          const r = rInner + (rOuter - rInner) * rf;
+          const wx = cosA * r, wz = sinA * r;
 
-      mPos.push(
-        cosA * rShore, -10,          sinA * rShore,
-        cosA * rMid,   ridge * 0.54, sinA * rMid,
-        cosA * rPeak,  ridge,        sinA * rPeak,
-        cosA * rBack,  -12,          sinA * rBack
-      );
-      const v = (i / mSegs) * 28;
-      mUv.push(0, v, 2.5, v, 5.5, v, 8.0, v);
-      const pCol = ridge > 125 ? cSnow : cPeak;
-      mCol.push(
-        cShore.r, cShore.g, cShore.b,
-        cSlope.r, cSlope.g, cSlope.b,
-        pCol.r,   pCol.g,   pCol.b,
-        cShore.r, cShore.g, cShore.b
-      );
-      if (i < mSegs) {
-        const b = i * 4;
-        for (let k = 0; k < 3; k++) {
-          mIdx.push(b + k, b + k + 4, b + k + 1, b + k + 1, b + k + 4, b + k + 5);
+          // Smooth profile rising from lake shore (rf=0) to jagged Alpine crest (rf=0.68) and dropping behind (rf=1)
+          const profile = Math.sin(Math.pow(rf, 0.85) * Math.PI);
+          // Multi-octave ridged fBM + erosion gullies
+          const nMain  = fbmRidge(wx * 0.0026 + seed, wz * 0.0026 - seed, 4);
+          const nGully = fbmRidge(wx * 0.0075 - seed, wz * 0.0075 + seed, 3);
+          const ridgeH = profile * maxH * (0.28 + nMain * 0.95) - (1 - nGully) * profile * maxH * 0.16;
+          const y = rf === 0 || rf === 1 ? -14 : Math.max(-10, ridgeH - 8);
+
+          pos.push(wx, y, wz);
+          // World-space non-stretched UVs!
+          uv.push(wx / 70, wz / 70);
+
+          // Elevation + steepness coloring: dark forest low -> lighter meadow/rock mid -> pale limestone/snow crest -> atmospheric blue haze
+          const hNorm = Math.max(0, Math.min(1, y / (maxH * 0.88)));
+          if (hNorm < 0.35) {
+            tmp.copy(cLow).lerp(cMid, hNorm / 0.35);
+          } else if (hNorm < 0.72) {
+            tmp.copy(cMid).lerp(cRockCol, (hNorm - 0.35) / 0.37);
+          } else {
+            tmp.copy(cRockCol).lerp(cPeakCol, (hNorm - 0.72) / 0.28);
+          }
+          // Erosion gully rock streaks
+          if (nGully < 0.36 && hNorm > 0.22) tmp.lerp(cRockCol, 0.48);
+          // Atmospheric aerial perspective haze
+          tmp.lerp(hazeCol, hazeMix);
+          col.push(tmp.r, tmp.g, tmp.b);
+        }
+        if (i < segsA) {
+          const row = segsR + 1;
+          const b = i * row;
+          for (let j = 0; j < segsR; j++) {
+            idx.push(b + j, b + j + row, b + j + 1, b + j + 1, b + j + row, b + j + row + 1);
+          }
         }
       }
-    }
-    const mGeo = new THREE.BufferGeometry();
-    mGeo.setAttribute('position', new THREE.Float32BufferAttribute(mPos, 3));
-    mGeo.setAttribute('uv', new THREE.Float32BufferAttribute(mUv, 2));
-    mGeo.setAttribute('color', new THREE.Float32BufferAttribute(mCol, 3));
-    mGeo.setIndex(mIdx);
-    mGeo.computeVertexNormals();
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      const mat = new THREE.MeshStandardMaterial({
+        map: hazeMix < 0.55 ? rockPbr.map : null,
+        normalMap: hazeMix < 0.4 ? rockPbr.normalMap : null,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        vertexColors: true,
+        roughness: 0.95,
+        side: THREE.DoubleSide,
+      });
+      this.group.add(new THREE.Mesh(g, mat));
+    };
 
-    const rockPbr = loadPbrSet('cliff_rock', [2, 2]);
-    const mMat = new THREE.MeshStandardMaterial({
-      map: rockPbr.map,
-      normalMap: rockPbr.normalMap,
-      normalScale: new THREE.Vector2(1.0, 1.0),
-      vertexColors: true,
-      roughness: 0.94,
-      side: THREE.DoubleSide,
+    // Layer 1: Near forested Alpine prealps rising directly from Lake Como's far shore
+    buildRidgeLayer({
+      rInner: 600, rOuter: 860, maxH: 132, seed: 1.4, segsA: 180, segsR: 9,
+      cLow: new THREE.Color(0x1f3f26), cMid: new THREE.Color(0x3e5c3a),
+      cRockCol: new THREE.Color(0x666c68), cPeakCol: new THREE.Color(0x8f9aa0),
+      hazeHex: 0x8eaec9, hazeMix: 0.22,
     });
-    this.group.add(new THREE.Mesh(mGeo, mMat));
+    // Layer 2: Mid Alpine massif fading cooler atmospheric blue-grey
+    buildRidgeLayer({
+      rInner: 830, rOuter: 1090, maxH: 195, seed: 7.9, segsA: 180, segsR: 8,
+      cLow: new THREE.Color(0x345258), cMid: new THREE.Color(0x52707a),
+      cRockCol: new THREE.Color(0x758b9c), cPeakCol: new THREE.Color(0x9fb4c4),
+      hazeHex: 0x8faac2, hazeMix: 0.54,
+    });
+    // Layer 3: High distant Alpine horizon melting smoothly into sky haze
+    buildRidgeLayer({
+      rInner: 1050, rOuter: 1280, maxH: 245, seed: 15.2, segsA: 200, segsR: 7,
+      cLow: new THREE.Color(0x5a7994), cMid: new THREE.Color(0x7390a8),
+      cRockCol: new THREE.Color(0x8ba5ba), cPeakCol: new THREE.Color(0xa6bdd0),
+      hazeHex: 0x99b3c9, hazeMix: 0.74,
+    });
   }
 
   _buildLakeAndBoats() {
-    // Realistic reflective Three.js Water for Lake Como!
-    const waterGeo = new THREE.PlaneGeometry(2400, 2400);
+    const waterGeo = new THREE.PlaneGeometry(2600, 2600);
     this.water = new Water(waterGeo, {
       textureWidth: 512,
       textureHeight: 512,
@@ -495,7 +533,6 @@ export class LakeComoTrack {
     this.water.position.y = -3.6;
     this.group.add(this.water);
 
-    // Classic Riva wooden boats gently bobbing offshore
     const boatNode = this.props.RivaBoat;
     if (boatNode) {
       const boatUs = [0.04, 0.14, 0.26, 0.39, 0.52, 0.65, 0.78, 0.91];
@@ -513,40 +550,72 @@ export class LakeComoTrack {
     }
   }
 
-  _buildVillasAndTrees() {
+  _buildVillagesAndTrees() {
     const dummy = new THREE.Object3D();
-    const villaOchreMats = [], villaPeachMats = [], villaBlushMats = [], bellMats = [];
+    const villaOchreMats = [], villaPeachMats = [], villaBlushMats = [], bellMats = [], terraceMats = [];
+    const villaSpots = [];
 
-    // 1. Textured pastel Italian villas terraced along the hillside
-    const villaCount = 34;
-    for (let i = 0; i < villaCount; i++) {
-      const u = ((i + 0.35) / villaCount) % 1;
-      const f = this.sampleAtS(u * this.length);
-      const tier = i % 3;
-      const dist = RAIL_OFFSET + (tier === 0 ? 11.5 : tier === 1 ? 23.0 : 35.0);
-      const elev = tier === 0 ? 2.4 : tier === 1 ? 8.2 : 14.5;
-      const pos = f.pos.clone().addScaledVector(f.right, dist);
-      const faceYaw = Math.atan2(-f.right.x, -f.right.z) + Math.sin(i * 3.1) * 0.14;
-      const sc = 0.92 + (i % 4) * 0.08;
-      dummy.position.set(pos.x, pos.y + elev, pos.z);
-      dummy.rotation.set(0, faceYaw, 0);
-      dummy.scale.setScalar(sc);
-      dummy.updateMatrix();
-      if (i % 3 === 0) villaOchreMats.push(dummy.matrix.clone());
-      else if (i % 3 === 1) villaPeachMats.push(dummy.matrix.clone());
-      else villaBlushMats.push(dummy.matrix.clone());
-    }
+    // 1. CLUSTERED BELIEVABLE LAKESIDE VILLAGES (4 tight Italian villages along the promenade, EVERY building grounded!)
+    const villages = [
+      { uCenter: 0.10, count: 9, bellOffset:  0.005 },
+      { uCenter: 0.37, count: 8, bellOffset: -0.004 },
+      { uCenter: 0.63, count: 8, bellOffset:  0.004 },
+      { uCenter: 0.85, count: 9, bellOffset: -0.005 },
+    ];
 
-    // 2. Iconic Campanile Bell Towers
-    for (const u of [0.11, 0.48, 0.84]) {
-      const f = this.sampleAtS(u * this.length);
-      const pos = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + 16.5);
-      const faceYaw = Math.atan2(-f.right.x, -f.right.z);
-      dummy.position.set(pos.x, pos.y + 3.2, pos.z);
-      dummy.rotation.set(0, faceYaw, 0);
-      dummy.scale.setScalar(1.1);
+    let vIdx = 0;
+    for (const v of villages) {
+      // Bell tower anchoring the village center on a grounded stone terrace
+      const ub = (v.uCenter + v.bellOffset + 1) % 1;
+      const fb = this.sampleAtS(ub * this.length);
+      const bDist = 11.5;
+      const bPos = fb.pos.clone().addScaledVector(fb.right, RAIL_OFFSET + bDist);
+      const bY = this._hillElevationAt(ub, bDist) - 0.8; // sunk cleanly into terrain!
+      dummy.position.set(bPos.x, bY, bPos.z);
+      dummy.rotation.set(0, Math.atan2(-fb.right.x, -fb.right.z), 0);
+      dummy.scale.setScalar(1.08);
       dummy.updateMatrix();
       bellMats.push(dummy.matrix.clone());
+      villaSpots.push({ x: bPos.x, z: bPos.z });
+
+      // Tightly clustered lakeside village townhouses & villas (row 1 along promenade + row 2 stepped right behind)
+      for (let k = 0; k < v.count; k++) {
+        const uOff = (k - (v.count - 1) * 0.5) * 0.0115;
+        const u = (v.uCenter + uOff + 1) % 1;
+        const f = this.sampleAtS(u * this.length);
+        const row = k % 2; // 0 = lakeside promenade row, 1 = stepped terrace row directly behind
+        const dist = row === 0 ? 7.2 : 15.8;
+        const pos = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + dist);
+        const groundY = this._hillElevationAt(u, dist);
+        const faceYaw = Math.atan2(-f.right.x, -f.right.z) + Math.sin(vIdx * 2.7) * 0.09;
+        const sc = 0.88 + (vIdx % 4) * 0.06;
+
+        // Sink base 0.9m below groundY; with 9m stone plinth foundation, ZERO floating is possible!
+        dummy.position.set(pos.x, groundY - 0.9, pos.z);
+        dummy.rotation.set(0, faceYaw, 0);
+        dummy.scale.setScalar(sc);
+        dummy.updateMatrix();
+
+        villaSpots.push({ x: pos.x, z: pos.z });
+        if (vIdx % 3 === 0) villaOchreMats.push(dummy.matrix.clone());
+        else if (vIdx % 3 === 1) villaPeachMats.push(dummy.matrix.clone());
+        else villaBlushMats.push(dummy.matrix.clone());
+        vIdx++;
+      }
+
+      // Dry-stone hillside terrace walls stepping up behind each village
+      for (let t = -3; t <= 3; t++) {
+        const ut = (v.uCenter + t * 0.016 + 1) % 1;
+        const ft = this.sampleAtS(ut * this.length);
+        const td = 24 + Math.abs(t) * 2.5;
+        const tp = ft.pos.clone().addScaledVector(ft.right, RAIL_OFFSET + td);
+        const ty = this._hillElevationAt(ut, td) - 0.6;
+        dummy.position.set(tp.x, ty, tp.z);
+        dummy.rotation.set(0, Math.atan2(ft.tangent.x, ft.tangent.z), 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        terraceMats.push(dummy.matrix.clone());
+      }
     }
 
     if (this.props.VillaOchre) this.group.add(buildInstancedFromNode(this.props.VillaOchre, villaOchreMats, true, true));
@@ -554,39 +623,57 @@ export class LakeComoTrack {
     if (this.props.VillaBlush) this.group.add(buildInstancedFromNode(this.props.VillaBlush, villaBlushMats, true, true));
     if (this.props.BellTower)  this.group.add(buildInstancedFromNode(this.props.BellTower, bellMats, true, true));
 
-    // 3. REALISTIC NON-BLOBBY ITALIAN CYPRESS TREES (crossed alpha-cutout botanical cards + bark trunks!)
+    // Instanced dry-stone hillside terrace walls
+    if (terraceMats.length > 0) {
+      const stonePbr = loadPbrSet('stone_wall', [3, 1]);
+      const tGeo = new THREE.BoxGeometry(1.4, 3.2, 16.0);
+      const tMat = new THREE.MeshStandardMaterial({
+        map: stonePbr.map, normalMap: stonePbr.normalMap, color: 0xcabfa8, roughness: 0.90,
+      });
+      const tInst = new THREE.InstancedMesh(tGeo, tMat, terraceMats.length);
+      terraceMats.forEach((m, i) => tInst.setMatrixAt(i, m));
+      tInst.instanceMatrix.needsUpdate = true;
+      tInst.receiveShadow = true;
+      this.group.add(tInst);
+    }
+
+    // 2. VOLUMETRIC 5-PLANE + 2-CROWN ITALIAN CYPRESSES (thick 3D botanical silhouette, grounded via _hillElevationAt)
     const barkPbr = loadPbrSet('bark', [1, 2]);
     const barkMat = new THREE.MeshStandardMaterial({
-      map: barkPbr.map,
-      normalMap: barkPbr.normalMap,
-      roughnessMap: barkPbr.roughnessMap,
-      color: 0x7a5c44,
-      roughness: 0.92,
+      map: barkPbr.map, normalMap: barkPbr.normalMap, roughnessMap: barkPbr.roughnessMap,
+      color: 0x6e523c, roughness: 0.92,
     });
 
-    const cypressCount = 135;
-    const cypTrunkGeo = new THREE.CylinderGeometry(0.14, 0.24, 2.6, 7);
-    cypTrunkGeo.translate(0, 1.3, 0);
-    const cypCardGeo = createCrossedCardGeometry(4.4, 12.2, 1.0, 3);
+    const cypressCount = 155;
+    const cypTrunkGeo = new THREE.CylinderGeometry(0.18, 0.30, 5.2, 7);
+    cypTrunkGeo.translate(0, 2.2, 0);
+    const cypCardGeo = createVolumetricCardGeometry(4.5, 12.6, 1.0, 5, true);
     const cypCardMat = new THREE.MeshStandardMaterial({
-      map: loadFoliageCard('cypress_card'),
-      alphaTest: 0.42,
-      side: THREE.DoubleSide,
-      roughness: 0.84,
+      map: loadFoliageCard('cypress_card'), alphaTest: 0.40, side: THREE.DoubleSide, roughness: 0.84,
     });
     const cypTrunks = new THREE.InstancedMesh(cypTrunkGeo, barkMat, cypressCount);
     const cypCards  = new THREE.InstancedMesh(cypCardGeo, cypCardMat, cypressCount);
     cypCards.castShadow = true;
 
+    const hitsVilla = (x, z) => {
+      for (const vs of villaSpots) {
+        const dx = x - vs.x, dz = z - vs.z;
+        if (dx * dx + dz * dz < 68) return true; // ~8.2m radius clearance
+      }
+      return false;
+    };
+
     for (let i = 0; i < cypressCount; i++) {
       const u = ((i / cypressCount) + Math.sin(i * 11.7) * 0.004 + 1) % 1;
       const f = this.sampleAtS(u * this.length);
       const band = i % 3;
-      const dist = RAIL_OFFSET + (band === 0 ? 4.2 : band === 1 ? 15.5 : 29.0) + (Math.sin(i * 7.3) * 1.8);
-      const elev = band === 0 ? 1.2 : band === 1 ? 5.0 : 10.8;
-      const pos = f.pos.clone().addScaledVector(f.right, dist);
-      const sc = 0.85 + (Math.sin(i * 5.9) * 0.5 + 0.5) * 0.48;
-      dummy.position.set(pos.x, pos.y + elev, pos.z);
+      let dist = (band === 0 ? 3.8 : band === 1 ? 18.5 : 34.0) + Math.sin(i * 7.3) * 2.5;
+      const testPos = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + dist);
+      if (hitsVilla(testPos.x, testPos.z)) dist += 13.5;
+      const pos = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + dist);
+      const y = this._hillElevationAt(u, dist) - 0.5;
+      const sc = 0.82 + (Math.sin(i * 5.9) * 0.5 + 0.5) * 0.48;
+      dummy.position.set(pos.x, y, pos.z);
       dummy.rotation.set(0, i * 1.73, 0);
       dummy.scale.set(sc * 0.92, sc, sc * 0.92);
       dummy.updateMatrix();
@@ -597,16 +684,13 @@ export class LakeComoTrack {
     cypCards.instanceMatrix.needsUpdate = true;
     this.group.add(cypTrunks, cypCards);
 
-    // 4. REALISTIC MEDITERRANEAN UMBRELLA PINES (bark trunk + crossed botanical pine-needle cards!)
-    const pineCount = 54;
-    const pineTrunkGeo = new THREE.CylinderGeometry(0.22, 0.36, 5.6, 8);
+    // 3. VOLUMETRIC MEDITERRANEAN UMBRELLA PINES
+    const pineCount = 65;
+    const pineTrunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 6.0, 8);
     pineTrunkGeo.translate(0, 2.8, 0);
-    const pineCardGeo = createCrossedCardGeometry(7.8, 6.2, 3.6, 3);
+    const pineCardGeo = createVolumetricCardGeometry(8.2, 6.4, 3.6, 5, true);
     const pineCardMat = new THREE.MeshStandardMaterial({
-      map: loadFoliageCard('pine_card'),
-      alphaTest: 0.42,
-      side: THREE.DoubleSide,
-      roughness: 0.85,
+      map: loadFoliageCard('pine_card'), alphaTest: 0.40, side: THREE.DoubleSide, roughness: 0.85,
     });
     const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, barkMat, pineCount);
     const pineCards  = new THREE.InstancedMesh(pineCardGeo, pineCardMat, pineCount);
@@ -615,11 +699,11 @@ export class LakeComoTrack {
     for (let i = 0; i < pineCount; i++) {
       const u = ((i + 0.5) / pineCount) % 1;
       const f = this.sampleAtS(u * this.length);
-      const dist = RAIL_OFFSET + 7.5 + (i % 3) * 11.5;
-      const elev = 1.8 + (i % 3) * 4.2;
-      const pos = f.pos.clone().addScaledVector(f.right, dist);
-      const sc = 0.88 + (i % 3) * 0.18;
-      dummy.position.set(pos.x, pos.y + elev, pos.z);
+      const dist = 10.5 + (i % 4) * 10.5 + Math.sin(i * 4.1) * 2.5;
+      const pos = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + dist);
+      const y = this._hillElevationAt(u, dist) - 0.5;
+      const sc = 0.85 + (i % 3) * 0.20;
+      dummy.position.set(pos.x, y, pos.z);
       dummy.rotation.set(0, i * 2.4, 0);
       dummy.scale.setScalar(sc);
       dummy.updateMatrix();
@@ -629,6 +713,36 @@ export class LakeComoTrack {
     pineTrunks.instanceMatrix.needsUpdate = true;
     pineCards.instanceMatrix.needsUpdate = true;
     this.group.add(pineTrunks, pineCards);
+
+    // 4. MEDITERRANEAN OLIVE TREES & LOW MAQUIS SHRUBS carpeting the hillside!
+    const oliveCount = 175;
+    const oliveTrunkGeo = new THREE.CylinderGeometry(0.14, 0.24, 2.2, 6);
+    oliveTrunkGeo.translate(0, 0.9, 0);
+    const oliveCardGeo = createVolumetricCardGeometry(4.6, 3.8, 0.6, 5, true);
+    const oliveCardMat = new THREE.MeshStandardMaterial({
+      map: loadFoliageCard('olive_card'), alphaTest: 0.40, side: THREE.DoubleSide, roughness: 0.88,
+    });
+    const oliveTrunks = new THREE.InstancedMesh(oliveTrunkGeo, barkMat, oliveCount);
+    const oliveCards  = new THREE.InstancedMesh(oliveCardGeo, oliveCardMat, oliveCount);
+
+    for (let i = 0; i < oliveCount; i++) {
+      const u = ((i * 0.6180339) % 1);
+      const f = this.sampleAtS(u * this.length);
+      const dist = 3.5 + ((i * 29) % 52);
+      const pos = f.pos.clone().addScaledVector(f.right, RAIL_OFFSET + dist);
+      const y = this._hillElevationAt(u, dist) - 0.55;
+      const isShrub = i % 2 === 0;
+      const sc = isShrub ? (0.55 + (i % 4) * 0.14) : (0.95 + (i % 3) * 0.22);
+      dummy.position.set(pos.x, y, pos.z);
+      dummy.rotation.set(0, i * 1.9, 0);
+      dummy.scale.set(sc * 1.1, sc, sc * 1.1);
+      dummy.updateMatrix();
+      oliveTrunks.setMatrixAt(i, dummy.matrix);
+      oliveCards.setMatrixAt(i, dummy.matrix);
+    }
+    oliveTrunks.instanceMatrix.needsUpdate = true;
+    oliveCards.instanceMatrix.needsUpdate = true;
+    this.group.add(oliveTrunks, oliveCards);
   }
 
   _buildStartArch() {
@@ -639,10 +753,7 @@ export class LakeComoTrack {
 
     const stonePbr = loadPbrSet('stone_wall', [1, 3]);
     const stoneMat = new THREE.MeshStandardMaterial({
-      map: stonePbr.map,
-      normalMap: stonePbr.normalMap,
-      color: 0xede4d3,
-      roughness: 0.82,
+      map: stonePbr.map, normalMap: stonePbr.normalMap, color: 0xede4d3, roughness: 0.82,
     });
     const terraMat = new THREE.MeshStandardMaterial({ color: 0xb84828, roughness: 0.65 });
     const goldMat  = new THREE.MeshStandardMaterial({ color: 0xe6b64c, roughness: 0.35, metalness: 0.7 });
@@ -657,14 +768,12 @@ export class LakeComoTrack {
     const bc = document.createElement('canvas');
     bc.width = 512; bc.height = 96;
     const ctx = bc.getContext('2d');
-    ctx.fillStyle = '#fbf6ec';
-    ctx.fillRect(0, 0, 512, 96);
+    ctx.fillStyle = '#fbf6ec'; ctx.fillRect(0, 0, 512, 96);
     ctx.fillStyle = '#1e7a48'; ctx.fillRect(0, 0, 512, 10);
     ctx.fillStyle = '#c44228'; ctx.fillRect(0, 86, 512, 10);
     ctx.fillStyle = '#193b5c';
     ctx.font = '800 36px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('LAKE COMO GRAND PRIX', 256, 49);
 
     const bTex = new THREE.CanvasTexture(bc);

@@ -97,8 +97,8 @@ export async function loadCarAssets() {
   if (cachedRoadster && cachedMouse) return;
   const loader = new GLTFLoader();
   const [roadsterGltf, mouseGltf] = await Promise.all([
-    loader.loadAsync('./assets/roadster.glb?v=6'),
-    loader.loadAsync('./assets/mouse_driver.glb?v=6'),
+    loader.loadAsync('./assets/roadster.glb?v=7'),
+    loader.loadAsync('./assets/mouse_driver.glb?v=7'),
   ]);
   cachedRoadster = roadsterGltf.scene;
   cachedMouse = mouseGltf.scene;
@@ -172,11 +172,12 @@ export class MouseRacer {
       metalness: 0.90,
       roughness: 0.20,
     });
-    const tailMat = new THREE.MeshStandardMaterial({
-      color: 0xff1e10,
-      emissive: 0xff220c,
-      emissiveIntensity: 2.6,
-      roughness: 0.15,
+    const tailMat = new THREE.MeshPhysicalMaterial({
+      color: 0xaa0c0c,
+      emissive: 0xb01008,
+      emissiveIntensity: 0.85,
+      roughness: 0.14,
+      clearcoat: 1.0,
     });
     const headMat = new THREE.MeshStandardMaterial({
       color: 0xfff5d6,
@@ -252,34 +253,21 @@ export class MouseRacer {
     this.bodyPivot.add(mouse);
 
     // === GLOWING TAILLIGHT HALOS & WET-ASPHALT RED REFLECTION STREAKS ===
+    this.tailHalos = [];
     const tailHaloMat = new THREE.SpriteMaterial({
       map: redGlowTex,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.42,
     });
-    [-0.57, 0.57].forEach((x) => {
+    [-0.62, 0.62].forEach((x) => {
       const sp = new THREE.Sprite(tailHaloMat);
-      sp.position.set(x, 0.55, 1.62);
-      sp.scale.set(0.85, 0.85, 1);
+      sp.position.set(x, 0.56, 1.62);
+      sp.scale.set(0.32, 0.36, 1);
       this.bodyPivot.add(sp);
+      this.tailHalos.push(sp);
     });
-
-    // Red taillight wet-road reflection pool right behind each car!
-    const redPoolGeo = new THREE.PlaneGeometry(2.3, 4.6);
-    redPoolGeo.rotateX(-Math.PI / 2);
-    const redPoolMat = new THREE.MeshBasicMaterial({
-      map: redGlowTex,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      transparent: true,
-      opacity: 0.58,
-    });
-    const redPool = new THREE.Mesh(redPoolGeo, redPoolMat);
-    redPool.position.set(0, 0.04, 3.2);
-    this.redPool = redPool;
-    this.root.add(redPool);
 
     // Warm headlight wet-road beam pool ahead of each car!
     const headPoolGeo = new THREE.PlaneGeometry(4.2, 11.5);
@@ -347,8 +335,8 @@ export class MouseRacer {
   }
 
   setDayMode(isDay) {
-    if (this.redPool) this.redPool.visible = !isDay;
     if (this.headPool) this.headPool.visible = !isDay;
+    if (this.tailHalos) for (const sp of this.tailHalos) sp.visible = !isDay;
     for (const sp of this.spraySprites) sp.visible = !isDay;
   }
 

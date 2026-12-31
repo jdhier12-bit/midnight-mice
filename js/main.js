@@ -1,10 +1,10 @@
 
 import * as THREE from 'three';
-import { CoastalTrack, HALF_ROAD } from './track.js?v=6';
-import { LakeComoTrack, loadComoProps } from './como_track.js?v=6';
-import { loadHdriEnv } from './pbr.js?v=6';
-import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=6';
-import { SoundEngine } from './audio.js?v=6';
+import { CoastalTrack, HALF_ROAD } from './track.js?v=7';
+import { LakeComoTrack, loadComoProps } from './como_track.js?v=7';
+import { loadHdriEnv } from './pbr.js?v=7';
+import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=7';
+import { SoundEngine } from './audio.js?v=7';
 
 const TOTAL_LAPS = 3;
 const LANE_LIMIT = HALF_ROAD - 1.35;
@@ -1452,8 +1452,8 @@ async function init() {
   const [, comoProps, dayHdri, nightHdri] = await Promise.all([
     loadCarAssets(),
     loadComoProps(),
-    loadHdriEnv(renderer, './assets/hdri/como_day.hdr?v=6').catch(() => null),
-    loadHdriEnv(renderer, './assets/hdri/coast_night.hdr?v=6').catch(() => null),
+    loadHdriEnv(renderer, './assets/hdri/como_day.hdr?v=7').catch(() => null),
+    loadHdriEnv(renderer, './assets/hdri/coast_night.hdr?v=7').catch(() => null),
   ]);
   if (dayHdri) { dayEnvTex = dayHdri.envMap; daySkyTex = dayHdri.skyTex; }
   if (nightHdri) { nightEnvTex = nightHdri.envMap; nightSkyTex = nightHdri.skyTex; }

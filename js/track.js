@@ -1,7 +1,7 @@
 
 import * as THREE from 'three';
 import { Water } from 'three/addons/objects/Water.js';
-import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createCrossedCardGeometry } from './pbr.js?v=6';
+import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createVolumetricCardGeometry, fbmRidge } from './pbr.js?v=7';
 
 export const ROAD_WIDTH = 16.5;
 export const HALF_ROAD = ROAD_WIDTH * 0.5;
@@ -523,7 +523,7 @@ export class CoastalTrack {
       roughness: 0.92,
     });
     const cardTex = loadFoliageCard('coast_pine_card');
-    const cardGeo = createCrossedCardGeometry(5.6, 6.2, 1.8, 3);
+    const cardGeo = createVolumetricCardGeometry(5.8, 6.6, 1.8, 5, true);
     const cardMat = new THREE.MeshStandardMaterial({
       map: cardTex,
       alphaTest: 0.42,
@@ -571,26 +571,38 @@ export class CoastalTrack {
     this.ocean.position.y = -4.2;
     this.group.add(this.ocean);
 
-    // Distant dark mountain bay horizon ring
-    const horizonGeo = new THREE.CylinderGeometry(860, 900, 145, 48, 1, true);
-    const pos = horizonGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i);
-      if (y > 0) {
-        const ang = Math.atan2(pos.getZ(i), pos.getX(i));
-        const h = 35 + Math.sin(ang * 5) * 32 + Math.cos(ang * 11) * 18 + Math.sin(ang * 19) * 9;
-        pos.setY(i, h);
+    // Layered displaced dark coastal mountain range across the bay with atmospheric night haze
+    const mSegsA = 120, mSegsR = 5;
+    const mPos = [], mCol = [], mIdx = [];
+    const cLow = new THREE.Color(0x070f1d), cHigh = new THREE.Color(0x132238);
+    const tmpC = new THREE.Color();
+    for (let i = 0; i <= mSegsA; i++) {
+      const a = (i / mSegsA) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      for (let j = 0; j <= mSegsR; j++) {
+        const rf = j / mSegsR;
+        const r = 640 + rf * 340;
+        const wx = ca * r, wz = sa * r;
+        const prof = Math.sin(Math.pow(rf, 0.85) * Math.PI);
+        const h = prof * 125 * (0.25 + fbmRidge(wx * 0.0028 + 3.1, wz * 0.0028 - 1.7, 4) * 0.9);
+        const y = rf === 0 || rf === 1 ? -12 : Math.max(-8, h - 6);
+        mPos.push(wx, y, wz);
+        tmpC.copy(cLow).lerp(cHigh, Math.max(0, Math.min(1, y / 110)));
+        mCol.push(tmpC.r, tmpC.g, tmpC.b);
+      }
+      if (i < mSegsA) {
+        const row = mSegsR + 1, b = i * row;
+        for (let j = 0; j < mSegsR; j++) {
+          mIdx.push(b + j, b + j + row, b + j + 1, b + j + 1, b + j + row, b + j + row + 1);
+        }
       }
     }
-    horizonGeo.computeVertexNormals();
-    const horizonMat = new THREE.MeshBasicMaterial({
-      color: 0x09111f,
-      side: THREE.BackSide,
-      fog: false,
-    });
-    const horizon = new THREE.Mesh(horizonGeo, horizonMat);
-    horizon.position.y = 22;
-    this.group.add(horizon);
+    const mGeo = new THREE.BufferGeometry();
+    mGeo.setAttribute('position', new THREE.Float32BufferAttribute(mPos, 3));
+    mGeo.setAttribute('color', new THREE.Float32BufferAttribute(mCol, 3));
+    mGeo.setIndex(mIdx);
+    mGeo.computeVertexNormals();
+    this.group.add(new THREE.Mesh(mGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })));
 
     // Twinkling coastal bay town lights across the dark water!
     const lightCount = 460;

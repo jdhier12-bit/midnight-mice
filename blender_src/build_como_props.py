@@ -161,7 +161,7 @@ def build_umbrella_pine():
 def build_villa(name, wall_mat, w=8.0, d=6.4, h=7.4, has_balcony=True):
     parts = []
     # Deep stone foundation plinth (goes 3.5m below z=0 so villas sit flush on steep hillsides!)
-    parts.append(add_box("plinth", (w + 0.5, d + 0.5, 4.2), (0, 0, -1.6), MAT_STONE_DARK, bevel=0.06))
+    parts.append(add_box("plinth", (w + 0.8, d + 0.8, 9.0), (0, 0, -3.9), MAT_STONE_DARK, bevel=0.06))
     # Main stucco body
     parts.append(add_box("body", (w, d, h), (0, 0, 0.5 + h * 0.5), wall_mat, bevel=0.08))
     # Stone cornice belt between floors
@@ -215,7 +215,7 @@ def build_villa(name, wall_mat, w=8.0, d=6.4, h=7.4, has_balcony=True):
 # ===== 4. LAKE COMO BELL TOWER (CAMPANILE) =====
 def build_bell_tower():
     parts = []
-    parts.append(add_box("bt_base", (5.2, 5.2, 5.0), (0, 0, -1.5), MAT_STONE_DARK, bevel=0.08))
+    parts.append(add_box("bt_base", (5.6, 5.6, 10.0), (0, 0, -4.0), MAT_STONE_DARK, bevel=0.08))
     parts.append(add_box("bt_shaft", (4.4, 4.4, 14.0), (0, 0, 8.0), MAT_CREAM, bevel=0.08))
     parts.append(add_box("bt_corn1", (4.9, 4.9, 0.45), (0, 0, 15.0), MAT_STONE, bevel=0.05))
     # Belfry pillars (4 corners) so you see the bronze bell inside!
