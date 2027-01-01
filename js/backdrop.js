@@ -7,7 +7,7 @@ const IMAGE_HEIGHT = (Math.PI * 2 / TILES) * (720 / TILE_LENGTH);
 
 const CONFIG = {
   como: {
-    url: './assets/backdrops/como_day.jpg?v=8',
+    url: './assets/backdrops/como_day.jpg?v=9',
     horizon: 509.5 / 720,
     waterY: -3.6,
     top: 0x0168c5,
@@ -17,7 +17,7 @@ const CONFIG = {
     fade: [150, 800],
   },
   coast: {
-    url: './assets/backdrops/coast_night.jpg?v=8',
+    url: './assets/backdrops/coast_night.jpg?v=9',
     horizon: 489.5 / 720,
     waterY: -4.2,
     top: 0x0c122a,

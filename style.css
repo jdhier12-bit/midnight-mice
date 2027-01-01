@@ -872,7 +872,7 @@ html, body {
   background: var(--gold);
 }
 
-/* Painted Lake Como title art; Midnight Coast retains the live 3D scene. */
+/* Swipeable full-screen title artwork for both tracks. */
 #title-screen {
   isolation: isolate;
 }
@@ -881,20 +881,32 @@ html, body {
   background: linear-gradient(180deg, rgba(6, 11, 22, 0.58) 0%, rgba(6, 11, 22, 0.14) 45%, rgba(6, 11, 22, 0.68) 100%);
 }
 
+#title-screen {
+  overflow: hidden;
+}
+#title-screen, #title-screen * {
+  touch-action: none;
+}
 #title-art {
   position: absolute;
   inset: 0;
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.65s ease;
+  background: #071021;
+  user-select: none;
+  -webkit-user-select: none;
 }
-
-#title-art.visible {
-  opacity: 1;
+#title-art .title-page {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  will-change: transform;
 }
-
+#title-art .title-page.active {
+  visibility: visible;
+}
 #title-art img {
   display: block;
   width: 100%;
@@ -903,9 +915,12 @@ html, body {
   object-position: 72% center;
   pointer-events: none;
   user-select: none;
+  -webkit-user-drag: none;
 }
-
-#title-art::after {
+#title-art .title-page[data-page="coast"] img {
+  object-position: 80% center;
+}
+#title-art .title-page::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -915,14 +930,14 @@ html, body {
     linear-gradient(0deg, rgba(7, 18, 35, 0.42) 0%, rgba(7, 18, 35, 0) 25%);
 }
 
-#title-screen.theme-day .game-title,
-#title-screen.theme-day .title-kicker {
+#title-screen .game-title,
+#title-screen .title-kicker {
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.75)) drop-shadow(0 4px 14px rgba(0, 0, 0, 0.6));
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #title-art {
-    transition: none;
+  #title-art .title-page {
+    transition: none !important;
   }
 }
 
@@ -954,7 +969,10 @@ html, body {
   #title-art img {
     object-position: 62% center;
   }
-  #title-screen.theme-day .title-hero {
+  #title-art .title-page[data-page="coast"] img {
+    object-position: 85% center;
+  }
+  #title-screen .title-hero {
     transform: translateY(max(-17vh, -150px));
   }
   #title-screen .title-hero {

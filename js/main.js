@@ -1,11 +1,11 @@
 
 import * as THREE from 'three';
-import { CoastalTrack, HALF_ROAD } from './track.js?v=8';
-import { LakeComoTrack, loadComoProps } from './como_track.js?v=8';
-import { loadPaintedBackdrop, updatePaintedBackdrop, blendWaterWithBackdrop, backdropDirection } from './backdrop.js?v=8';
-import { loadHdriEnv } from './pbr.js?v=8';
-import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=8';
-import { SoundEngine } from './audio.js?v=8';
+import { CoastalTrack, HALF_ROAD } from './track.js?v=9';
+import { LakeComoTrack, loadComoProps } from './como_track.js?v=9';
+import { loadPaintedBackdrop, updatePaintedBackdrop, blendWaterWithBackdrop, backdropDirection } from './backdrop.js?v=9';
+import { loadHdriEnv } from './pbr.js?v=9';
+import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=9';
+import { SoundEngine } from './audio.js?v=9';
 
 const TOTAL_LAPS = 3;
 const LANE_LIMIT = HALF_ROAD - 1.35;
@@ -426,6 +426,141 @@ function startRace() {
 }
 
 
+// Full-screen title carousel: the artwork follows the finger and snaps to a page.
+const titleArt = document.getElementById('title-art');
+const titlePages = Object.fromEntries(
+  Array.from(titleArt.querySelectorAll('.title-page')).map((p) => [p.dataset.page, p])
+);
+const titleReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let renderedTitleTrack = activeTrackId;
+let requestedTitleDirection = 0;
+let titlePageTimer = null;
+let titleGesture = null;
+let titleDragging = false;
+let titleDragDirection = 0;
+let suppressTitleClick = false;
+
+function titleNeighbor(id, delta) {
+  const idx = TRACK_ORDER.indexOf(id);
+  return TRACK_ORDER[(idx + delta + TRACK_ORDER.length) % TRACK_ORDER.length];
+}
+
+function placeTitlePage(id, pct, animate = false) {
+  const page = titlePages[id];
+  if (!page) return;
+  page.style.transition = animate && !titleReducedMotion.matches
+    ? 'transform 480ms cubic-bezier(.22,.75,.22,1)' : 'none';
+  page.style.transform = 'translate3d(' + pct + '%, 0, 0)';
+  page.style.visibility = 'visible';
+}
+
+function titlePagePosition(id) {
+  const transform = getComputedStyle(titlePages[id]).transform;
+  if (!transform || transform === 'none') return 0;
+  return new DOMMatrixReadOnly(transform).m41 / (titleScreen.clientWidth || 1) * 100;
+}
+
+function settleTitlePages() {
+  clearTimeout(titlePageTimer);
+  titlePageTimer = null;
+  for (const id of Object.keys(titlePages)) {
+    placeTitlePage(id, id === renderedTitleTrack ? 0 : (TRACK_ORDER.indexOf(id) > TRACK_ORDER.indexOf(renderedTitleTrack) ? 100 : -100));
+    titlePages[id].style.visibility = id === renderedTitleTrack ? 'visible' : 'hidden';
+    titlePages[id].classList.toggle('active', id === renderedTitleTrack);
+  }
+}
+
+function freezeTitlePages() {
+  clearTimeout(titlePageTimer);
+  titlePageTimer = null;
+  for (const id of Object.keys(titlePages)) {
+    const visible = getComputedStyle(titlePages[id]).visibility !== 'hidden';
+    if (visible) placeTitlePage(id, titlePagePosition(id), false);
+    else titlePages[id].style.visibility = 'hidden';
+  }
+}
+
+function finishTitleMotion(animate) {
+  clearTimeout(titlePageTimer);
+  if (!animate || titleReducedMotion.matches) settleTitlePages();
+  else titlePageTimer = setTimeout(settleTitlePages, 500);
+}
+
+function snapTitleBack(animate = true) {
+  const current = renderedTitleTrack;
+  const pos = titlePagePosition(current);
+  const direction = titleDragDirection;
+  if (!animate || titleReducedMotion.matches || direction === 0) {
+    settleTitlePages();
+    return;
+  }
+  const other = titleNeighbor(current, direction);
+  placeTitlePage(current, pos);
+  placeTitlePage(other, pos + direction * 100);
+  void titleArt.offsetWidth;
+  placeTitlePage(current, 0, true);
+  placeTitlePage(other, direction * 100, true);
+  finishTitleMotion(true);
+}
+
+function showTitlePage(id) {
+  const previous = renderedTitleTrack;
+  const explicitDirection = requestedTitleDirection;
+  requestedTitleDirection = 0;
+  if (previous === id) return;
+
+  const direction = explicitDirection ||
+    (TRACK_ORDER.indexOf(id) > TRACK_ORDER.indexOf(previous) ? 1 : -1);
+  const animate = gameState === 'TITLE' && !titleReducedMotion.matches;
+  const dragged = titleDragging && titleDragDirection === direction;
+
+  let outgoingStart = 0;
+  let incomingStart = direction * 100;
+  if (dragged) {
+    outgoingStart = Math.max(-100, Math.min(100, titlePagePosition(previous)));
+    incomingStart = outgoingStart + direction * 100;
+  } else if (titlePageTimer || titleDragging) {
+    const incomingVisible = getComputedStyle(titlePages[id]).visibility !== 'hidden';
+    const incomingPos = titlePagePosition(id);
+    const outgoingPos = titlePagePosition(previous);
+    if (incomingVisible && Math.abs(incomingPos) < 99 && Math.abs(outgoingPos) < 99) {
+      incomingStart = incomingPos;
+      outgoingStart = outgoingPos;
+    }
+  }
+
+  clearTimeout(titlePageTimer);
+  renderedTitleTrack = id;
+  if (!animate) {
+    settleTitlePages();
+    return;
+  }
+
+  const outDir = Math.sign(incomingStart - outgoingStart) || direction;
+  placeTitlePage(previous, outgoingStart);
+  placeTitlePage(id, incomingStart);
+  for (const key of Object.keys(titlePages)) {
+    titlePages[key].classList.toggle('active', key === id);
+    if (key !== id && key !== previous) titlePages[key].style.visibility = 'hidden';
+  }
+  void titleArt.offsetWidth;
+  placeTitlePage(previous, -outDir * 100, true);
+  placeTitlePage(id, 0, true);
+  finishTitleMotion(true);
+
+  for (const el of [titleKickerEl, titleSubtitleEl, circuitPillEl]) {
+    if (!el) continue;
+    el.getAnimations().forEach((a) => a.cancel());
+    el.animate(
+      [
+        { translate: (direction * 34) + 'px 0', opacity: 0.15 },
+        { translate: '0 0', opacity: 1 }
+      ],
+      { duration: 480, easing: 'cubic-bezier(.22,.75,.22,1)' }
+    );
+  }
+}
+
 function applyTrackTheme(id) {
   const meta = TRACK_META[id] || TRACK_META.como;
   activeTrackId = meta.id;
@@ -480,7 +615,7 @@ function applyTrackTheme(id) {
   if (titleKickerEl) titleKickerEl.textContent = meta.kicker;
   if (titleSubtitleEl) titleSubtitleEl.textContent = meta.subtitle;
   titleScreen.classList.toggle('theme-day', meta.isDay);
-  document.getElementById('title-art').classList.toggle('visible', activeTrackId === 'como');
+  showTitlePage(activeTrackId);
   document.querySelectorAll('.track-card').forEach((c) => c.classList.toggle('active', c.dataset.track === activeTrackId));
   document.querySelectorAll('.track-dot').forEach((d) => d.classList.toggle('active', d.dataset.track === activeTrackId));
 
@@ -504,10 +639,15 @@ function applyTrackTheme(id) {
 function cycleTrack(delta) {
   const idx = TRACK_ORDER.indexOf(activeTrackId);
   const next = TRACK_ORDER[(idx + delta + TRACK_ORDER.length) % TRACK_ORDER.length];
-  applyTrackTheme(next);
+  applyDirectionalTrack(next, delta < 0 ? -1 : 1);
 }
 
 // Click & swipe handlers for track select on the title screen
+function applyDirectionalTrack(id, direction) {
+  requestedTitleDirection = direction;
+  applyTrackTheme(id);
+  requestedTitleDirection = 0;
+}
 if (btnTrackPrev) btnTrackPrev.addEventListener('click', (e) => { e.stopPropagation(); cycleTrack(-1); });
 if (btnTrackNext) btnTrackNext.addEventListener('click', (e) => { e.stopPropagation(); cycleTrack(1); });
 trackCards.forEach((card) => {
@@ -516,21 +656,94 @@ trackCards.forEach((card) => {
     if (card.dataset.track) applyTrackTheme(card.dataset.track);
   });
 });
-let titleSwipeStartX = null, titleSwipeStartY = null;
-titleScreen.addEventListener('pointerdown', (e) => {
-  if (e.target.closest('button')) return;
-  titleSwipeStartX = e.clientX;
-  titleSwipeStartY = e.clientY;
+trackDots.forEach((dot) => {
+  dot.addEventListener('click', () => applyTrackTheme(dot.dataset.track));
 });
-titleScreen.addEventListener('pointerup', (e) => {
-  if (titleSwipeStartX === null) return;
-  const dx = e.clientX - titleSwipeStartX;
-  const dy = e.clientY - titleSwipeStartY;
-  titleSwipeStartX = null; titleSwipeStartY = null;
-  if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-    cycleTrack(dx < 0 ? 1 : -1);
+
+titleScreen.addEventListener('pointerdown', (e) => {
+  suppressTitleClick = false;
+  if (gameState !== 'TITLE') return;
+  if (e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) {
+    if (titleGesture) cancelTitleGesture();
+    return;
+  }
+  suppressTitleClick = false;
+  titleGesture = { id: e.pointerId, x: e.clientX, y: e.clientY, vertical: false };
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!titleGesture || e.pointerId !== titleGesture.id) return;
+  const dx = e.clientX - titleGesture.x;
+  const dy = e.clientY - titleGesture.y;
+  if (!titleDragging) {
+    if (Math.hypot(dx, dy) < 10) return;
+    if (Math.abs(dy) >= Math.abs(dx)) {
+      titleGesture.vertical = true;
+      return;
+    }
+    titleGesture.vertical = false;
+    titleDragging = true;
+  }
+  if (e.cancelable) e.preventDefault();
+  const direction = dx < 0 ? 1 : -1;
+  titleDragDirection = direction;
+  const other = titleNeighbor(renderedTitleTrack, direction);
+  const pct = Math.max(-100, Math.min(100, dx / (titleScreen.clientWidth || 1) * 100));
+  clearTimeout(titlePageTimer);
+  titlePageTimer = null;
+  for (const id of Object.keys(titlePages)) {
+    if (id !== renderedTitleTrack && id !== other) titlePages[id].style.visibility = 'hidden';
+  }
+  placeTitlePage(renderedTitleTrack, pct);
+  placeTitlePage(other, pct + direction * 100);
+});
+
+function cancelTitleGesture() {
+  if (titleDragging) snapTitleBack(true);
+  titleGesture = null;
+  titleDragging = false;
+  titleDragDirection = 0;
+}
+
+window.addEventListener('pointerup', (e) => {
+  if (!titleGesture || e.pointerId !== titleGesture.id) return;
+  const dx = e.clientX - titleGesture.x;
+  const dy = e.clientY - titleGesture.y;
+  const isSwipe = gameState === 'TITLE' && Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy);
+  if (isSwipe) {
+    suppressTitleClick = true;
+    const direction = dx < 0 ? 1 : -1;
+    if (!titleDragging || titleDragDirection !== direction) {
+      titleDragging = true;
+      titleDragDirection = direction;
+      const pct = Math.max(-100, Math.min(100, dx / (titleScreen.clientWidth || 1) * 100));
+      placeTitlePage(renderedTitleTrack, pct);
+      placeTitlePage(titleNeighbor(renderedTitleTrack, direction), pct + direction * 100);
+    }
+    applyDirectionalTrack(titleNeighbor(activeTrackId, direction), direction);
+    titleGesture = null;
+    titleDragging = false;
+    titleDragDirection = 0;
+  } else {
+    // A drag that began on a control must not activate that control.
+    if (titleDragging) suppressTitleClick = true;
+    cancelTitleGesture();
   }
 });
+window.addEventListener('pointercancel', (e) => {
+  if (titleGesture && e.pointerId === titleGesture.id) {
+    if (titleDragging) suppressTitleClick = true;
+    cancelTitleGesture();
+  }
+});
+window.addEventListener('click', (e) => {
+  if (suppressTitleClick && e.detail !== 0 && e.target instanceof Node && titleScreen.contains(e.target)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    suppressTitleClick = false;
+  }
+}, true);
+titleScreen.addEventListener('dragstart', (e) => e.preventDefault());
 
 function returnToTitle() {
   gameState = 'TITLE';
@@ -1465,8 +1678,8 @@ async function init() {
   const [, comoProps, dayHdri, nightHdri, comoBackdrop, coastBackdrop] = await Promise.all([
     loadCarAssets(),
     loadComoProps(),
-    loadHdriEnv(renderer, './assets/hdri/como_day.hdr?v=8').catch(() => null),
-    loadHdriEnv(renderer, './assets/hdri/coast_night.hdr?v=8').catch(() => null),
+    loadHdriEnv(renderer, './assets/hdri/como_day.hdr?v=9').catch(() => null),
+    loadHdriEnv(renderer, './assets/hdri/coast_night.hdr?v=9').catch(() => null),
     loadPaintedBackdrop('como').catch((err) => { console.error(err); return null; }),
     loadPaintedBackdrop('coast').catch((err) => { console.error(err); return null; }),
   ]);

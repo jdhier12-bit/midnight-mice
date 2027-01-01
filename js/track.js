@@ -1,7 +1,7 @@
 
 import * as THREE from 'three';
 import { Water } from 'three/addons/objects/Water.js';
-import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createVolumetricCardGeometry, fbmRidge } from './pbr.js?v=8';
+import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createVolumetricCardGeometry, fbmRidge } from './pbr.js?v=9';
 
 export const ROAD_WIDTH = 16.5;
 export const HALF_ROAD = ROAD_WIDTH * 0.5;

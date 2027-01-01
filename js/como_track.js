@@ -2,8 +2,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Water } from 'three/addons/objects/Water.js';
-import { ROAD_WIDTH, HALF_ROAD, RAIL_OFFSET } from './track.js?v=8';
-import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createVolumetricCardGeometry, fbmRidge, noise2D } from './pbr.js?v=8';
+import { ROAD_WIDTH, HALF_ROAD, RAIL_OFFSET } from './track.js?v=9';
+import { loadPbrSet, loadWaterNormals, loadFoliageCard, createRoadDiffuseWithLines, createVolumetricCardGeometry, fbmRidge, noise2D } from './pbr.js?v=9';
 
 function buildInstancedFromNode(templateNode, matrices, castShadow = false, receiveShadow = false) {
   const group = new THREE.Group();
@@ -40,7 +40,7 @@ let cachedComoProps = null;
 export async function loadComoProps() {
   if (cachedComoProps) return cachedComoProps;
   const loader = new GLTFLoader();
-  const gltf = await loader.loadAsync('./assets/como_props.glb?v=8');
+  const gltf = await loader.loadAsync('./assets/como_props.glb?v=9');
 
   const plasterPbr = loadPbrSet('plaster', [1.5, 1.5]);
   const roofPbr    = loadPbrSet('roof_tiles', [1.8, 1.8]);

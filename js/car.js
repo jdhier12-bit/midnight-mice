@@ -97,8 +97,8 @@ export async function loadCarAssets() {
   if (cachedRoadster && cachedMouse) return;
   const loader = new GLTFLoader();
   const [roadsterGltf, mouseGltf] = await Promise.all([
-    loader.loadAsync('./assets/roadster.glb?v=8'),
-    loader.loadAsync('./assets/mouse_driver.glb?v=8'),
+    loader.loadAsync('./assets/roadster.glb?v=9'),
+    loader.loadAsync('./assets/mouse_driver.glb?v=9'),
   ]);
   cachedRoadster = roadsterGltf.scene;
   cachedMouse = mouseGltf.scene;
