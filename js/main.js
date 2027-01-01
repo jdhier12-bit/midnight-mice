@@ -1,11 +1,11 @@
 
 import * as THREE from 'three';
-import { CoastalTrack, HALF_ROAD } from './track.js?v=9';
-import { LakeComoTrack, loadComoProps } from './como_track.js?v=9';
-import { loadPaintedBackdrop, updatePaintedBackdrop, blendWaterWithBackdrop, backdropDirection } from './backdrop.js?v=9';
-import { loadHdriEnv } from './pbr.js?v=9';
-import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=9';
-import { SoundEngine } from './audio.js?v=9';
+import { CoastalTrack, HALF_ROAD } from './track.js?v=10';
+import { LakeComoTrack, loadComoProps } from './como_track.js?v=10';
+import { loadPaintedBackdrop, updatePaintedBackdrop, blendWaterWithBackdrop, backdropDirection } from './backdrop.js?v=10';
+import { loadHdriEnv } from './pbr.js?v=10';
+import { RACER_SPECS, loadCarAssets, MouseRacer } from './car.js?v=10';
+import { SoundEngine } from './audio.js?v=10';
 
 const TOTAL_LAPS = 3;
 const LANE_LIMIT = HALF_ROAD - 1.35;
@@ -411,6 +411,7 @@ function loadBestTimeUI() {
 }
 
 function startRace() {
+  sound.setMusicTrack(activeTrackId);
   sound.init();
   resetGrid();
   gameState = 'COUNTDOWN';
@@ -564,6 +565,7 @@ function showTitlePage(id) {
 function applyTrackTheme(id) {
   const meta = TRACK_META[id] || TRACK_META.como;
   activeTrackId = meta.id;
+  sound.setMusicTrack(activeTrackId);
   if (tracks.coast) tracks.coast.group.visible = (activeTrackId === 'coast');
   if (tracks.como)  tracks.como.group.visible  = (activeTrackId === 'como');
   track = tracks[activeTrackId];
@@ -648,12 +650,15 @@ function applyDirectionalTrack(id, direction) {
   applyTrackTheme(id);
   requestedTitleDirection = 0;
 }
-if (btnTrackPrev) btnTrackPrev.addEventListener('click', (e) => { e.stopPropagation(); cycleTrack(-1); });
-if (btnTrackNext) btnTrackNext.addEventListener('click', (e) => { e.stopPropagation(); cycleTrack(1); });
+if (btnTrackPrev) btnTrackPrev.addEventListener('click', (e) => { e.stopPropagation(); cycleTrack(-1); sound.unlockAndStartMusic(); });
+if (btnTrackNext) btnTrackNext.addEventListener('click', (e) => { e.stopPropagation(); cycleTrack(1); sound.unlockAndStartMusic(); });
 trackCards.forEach((card) => {
   card.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (card.dataset.track) applyTrackTheme(card.dataset.track);
+    if (card.dataset.track) {
+      applyTrackTheme(card.dataset.track);
+      sound.unlockAndStartMusic();
+    }
   });
 });
 trackDots.forEach((dot) => {
@@ -721,6 +726,7 @@ window.addEventListener('pointerup', (e) => {
       placeTitlePage(titleNeighbor(renderedTitleTrack, direction), pct + direction * 100);
     }
     applyDirectionalTrack(titleNeighbor(activeTrackId, direction), direction);
+    sound.unlockAndStartMusic();
     titleGesture = null;
     titleDragging = false;
     titleDragDirection = 0;
@@ -1620,6 +1626,7 @@ window.addEventListener('keyup', (e) => {
 // UI Buttons
 function startRaceFromGesture() {
   // iOS Safari: unlock audio synchronously BEFORE any permission request.
+  sound.setMusicTrack(activeTrackId);
   sound.unlockAndStartMusic();
   if (tiltEnabled) requestTiltPermissionFromGesture();
   startRace();
@@ -1630,6 +1637,7 @@ function unlockAudioFromGesture() { sound.unlockAndStartMusic(); }
 window.addEventListener('touchstart', unlockAudioFromGesture, { passive: true });
 window.addEventListener('touchend', unlockAudioFromGesture, { passive: true });
 window.addEventListener('pointerdown', unlockAudioFromGesture, { passive: true });
+window.addEventListener('pointerup', unlockAudioFromGesture, { passive: true });
 window.addEventListener('click', unlockAudioFromGesture);
 
 btnStart.addEventListener('click', startRaceFromGesture);
@@ -1678,8 +1686,8 @@ async function init() {
   const [, comoProps, dayHdri, nightHdri, comoBackdrop, coastBackdrop] = await Promise.all([
     loadCarAssets(),
     loadComoProps(),
-    loadHdriEnv(renderer, './assets/hdri/como_day.hdr?v=9').catch(() => null),
-    loadHdriEnv(renderer, './assets/hdri/coast_night.hdr?v=9').catch(() => null),
+    loadHdriEnv(renderer, './assets/hdri/como_day.hdr?v=10').catch(() => null),
+    loadHdriEnv(renderer, './assets/hdri/coast_night.hdr?v=10').catch(() => null),
     loadPaintedBackdrop('como').catch((err) => { console.error(err); return null; }),
     loadPaintedBackdrop('coast').catch((err) => { console.error(err); return null; }),
   ]);

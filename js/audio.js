@@ -1,5 +1,7 @@
 
 // Web Audio API sound engine for Midnight Mice
+// Lake Como music: Suno take 1 2f271d7d-5986-4397-946b-53f92522899e (selected).
+// Unused Lake Como take 2: d0a6c825-8630-41af-a9dd-2e950923eea2.
 // SFX are intentionally punchy & loud over the moody midnight coastal soundtrack.
 
 export class SoundEngine {
@@ -34,6 +36,10 @@ export class SoundEngine {
     this.driftActive = false;
     this.synthDrift = null;
     this.musicEl = null;
+    this.musicTracks = null;
+    this.musicTrack = 'como';
+    this.musicStarted = false;
+    this.musicFadeTimer = null;
     this.silentUnlocked = false;
   }
 
@@ -54,20 +60,93 @@ export class SoundEngine {
     return this.ctx;
   }
 
+  _allMusic() {
+    return this.musicTracks ? [...new Set(Object.values(this.musicTracks))] : [];
+  }
+
+  _playMusic(el) {
+    try {
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => {});
+    } catch {}
+  }
+
   bindMusicElement() {
     if (this.musicEl) return;
-    const el = document.getElementById('music-audio');
-    if (!el) return;
-    this.musicEl = el;
-    el.loop = true;
-    el.preload = 'auto';
-    el.volume = 0.30;
-    el.muted = this.muted;
-    const mark = () => { if (!this.filesLoaded.includes('music')) this.filesLoaded.push('music'); };
-    el.addEventListener('canplaythrough', mark);
-    el.addEventListener('loadeddata', mark);
-    if (el.readyState >= 2) mark();
-    try { el.load(); } catch {}
+    const coast = document.getElementById('music-audio');
+    if (!coast) return;
+    const como = document.getElementById('music-audio-como') || coast;
+    this.musicTracks = { coast, como };
+    this.musicEl = this.musicTracks[this.musicTrack] || coast;
+    for (const el of this._allMusic()) {
+      el.loop = true;
+      el.volume = 0.30;
+      el.muted = this.muted;
+      const mark = () => { if (!this.filesLoaded.includes('music')) this.filesLoaded.push('music'); };
+      el.addEventListener('canplaythrough', mark);
+      el.addEventListener('loadeddata', mark);
+      if (el.readyState >= 2) mark();
+      try { el.load(); } catch {}
+    }
+  }
+
+  _finishMusicFade() {
+    if (this.musicFadeTimer) {
+      clearInterval(this.musicFadeTimer);
+      this.musicFadeTimer = null;
+    }
+    for (const el of this._allMusic()) {
+      if (el !== this.musicEl && !el.paused) el.pause();
+      el.volume = el === this.musicEl ? 0.30 : 0;
+    }
+  }
+
+  // Called synchronously from track selection so play() stays inside the user gesture.
+  setMusicTrack(id) {
+    const key = id === 'coast' ? 'coast' : 'como';
+    this.bindMusicElement();
+    this.musicTrack = key;
+    if (!this.musicTracks) return;
+    const next = this.musicTracks[key];
+    if (next === this.musicEl) return;
+
+    const els = this._allMusic();
+    const from = new Map(els.map((el) => [el, el.paused ? 0 : el.volume]));
+    if (this.musicFadeTimer) {
+      clearInterval(this.musicFadeTimer);
+      this.musicFadeTimer = null;
+    }
+    this.musicEl = next;
+    if (!this.musicStarted || this.muted) {
+      this._finishMusicFade();
+      for (const el of els) {
+        if (!el.paused) el.pause();
+        el.muted = this.muted;
+      }
+      return;
+    }
+
+    const hadPlayingMusic = els.some((el) => !el.paused);
+    next.loop = true;
+    next.muted = false;
+    next.volume = hadPlayingMusic ? from.get(next) : 0.30;
+    this._playMusic(next);
+    if (!hadPlayingMusic) {
+      this._finishMusicFade();
+      return;
+    }
+    // iPhone ignores scripted media-element volume; the outgoing track still
+    // pauses at the end of the transition there.
+    const started = performance.now();
+    const duration = 650;
+    this.musicFadeTimer = setInterval(() => {
+      const t = Math.min(1, (performance.now() - started) / duration);
+      for (const el of els) {
+        const target = el === this.musicEl ? 0.30 : 0;
+        el.volume = Math.max(0, Math.min(1, from.get(el) + (target - from.get(el)) * t));
+      }
+      if (t >= 1) this._finishMusicFade();
+    }, 25);
   }
 
   preload() {
@@ -98,14 +177,12 @@ export class SoundEngine {
         } catch {}
       }
     }
+    this.musicStarted = true;
     if (this.musicEl && !this.muted) {
       this.musicEl.loop = true;
-      this.musicEl.volume = 0.30;
+      if (!this.musicFadeTimer) this.musicEl.volume = 0.30;
       this.musicEl.muted = false;
-      if (this.musicEl.paused) {
-        const playPromise = this.musicEl.play();
-        if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => {});
-      }
+      if (this.musicEl.paused) this._playMusic(this.musicEl);
     }
     this.init();
     this.loadFiles();
@@ -232,6 +309,8 @@ export class SoundEngine {
       initialized: this.initialized,
       ctxState: this.ctx ? this.ctx.state : null,
       filesLoaded: [...this.filesLoaded].sort(),
+      musicTrack: this.musicTrack,
+      musicSource: this.musicEl ? this.musicEl.getAttribute('src') : null,
       musicFromFile: !!(this.musicEl && this.musicEl.readyState >= 2),
       musicPaused: this.musicEl ? this.musicEl.paused : null,
       musicVolume: this.musicEl ? this.musicEl.volume : null,
@@ -266,11 +345,12 @@ export class SoundEngine {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.92, this.ctx.currentTime, 0.03);
     }
     if (this.musicEl) {
-      this.musicEl.muted = this.muted;
+      this._finishMusicFade();
+      for (const el of this._allMusic()) el.muted = this.muted;
       if (this.muted) this.musicEl.pause();
-      else if (this.musicEl.paused) {
-        const playPromise = this.musicEl.play();
-        if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => {});
+      else {
+        this.musicStarted = true;
+        if (this.musicEl.paused) this._playMusic(this.musicEl);
       }
     }
   }
